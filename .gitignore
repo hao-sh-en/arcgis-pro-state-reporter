@@ -1,0 +1,35 @@
+# Python bytecode & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.eggs/
+.pytest_cache/
+.venv/
+venv/
+
+# Generated ArcGIS Pro state reports
+arcgis_pro_state_report*.txt
+ArcGISPro_state_report*.txt
+gis_state_report*.txt
+
+# ArcGIS Pro project artifacts (never commit local GIS binaries/locks)
+*.aprx
+*.atbx
+*.gdb/
+*.sde
+*.lock
+*.lyrx
+*.pagx
+.backups/
+GpMessages/
+ImportLog/
+Index/
+.pyHistory
+
+# VS Code & OS noise
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,136 @@
+# ArcGIS Pro State Reporter
+
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
+[![ArcGIS Pro 3.x](https://img.shields.io/badge/ArcGIS%20Pro-3.x-0079C1.svg)](https://www.esri.com/en-us/arcgis/products/arcgis-pro/overview)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![CI](https://github.com/hao-sh-en/arcgis-pro-state-reporter/actions/workflows/ci.yml/badge.svg)](https://github.com/hao-sh-en/arcgis-pro-state-reporter/actions/workflows/ci.yml)
+
+A fast, zero-dependency, **strictly read-only** Python utility that exports a structured text snapshot of the currently open ArcGIS Pro project (`.aprx`).
+
+Designed for **reproducible GIS troubleshooting, cartography & layout QA, and AI-assisted ArcGIS Pro workflows** — run one line in the ArcGIS Pro Python Window and attach the resulting `arcgis_pro_state_report_v0.6.0.txt` to share exact project state without screenshots or manual exports.
+
+---
+
+## Key Features
+
+* **Zero Geodatabase or Project Writes:** Strictly read-only inspection; never modifies layers, selections, `.aprx` definitions, or geodatabase tables.
+* **Project & Environment Audit:** Captures ArcGIS Pro version, license level, active view/scale, connected folders, default `.gdb`, and an **unsaved `.aprx` staleness cue** (`[older than gdb/files - remember Ctrl+S]`).
+* **Map & Layer Diagnostics:**
+  * Visibility (`[on ]` / `[off]`), broken-source detection (`[BROKEN]`), CRS mismatches (`sr=WKID 4326 (!=map)`), active selections (`sel=k/N`), Definition Queries with filtered counts (`shown=N`), and in-memory joins (`joined=...`).
+  * **CIM Symbology & Cartography:** Explicit polygon fill vs. outline & alpha (`fill=none, outline=#000000/0.4pt`), graduated color/symbol ramps, vector marker shape classification (`circle`, `square(4v)`, `diamond(4v)`, `poly(5v)`, `poly(6v)`, `star/poly(14v)`, `cross(12v)`), web/basemap blend modes (`blend=Multiply`), Maplex obstacle weights (`obs_weight=1000`), and active label expressions + font/halo/placement flags.
+  * **Single-Pass Data Verification:** Computes `sum`, `min..max`, `nulls=N`, and categorical value counts (`cats`) on visible/selected local layers without letting stray selections mask full-layer totals.
+  * **Remote Service Safety:** Never calls `GetCount` or `SearchCursor` on remote web layers; runs metadata-only `ListFields` strictly on top-level `FeatureServer` layers.
+  * **Network Analyst Awareness:** Discovers `FeatureDataset` containers, `NetworkDataset` sources/attributes/travel modes, and `isNetworkAnalystLayer` solvers with sublayer counts.
+* **Layout & Print QA:** Reports page size, map frame scales/positions/extent indicators, legend columns & items, `TEXT_ELEMENT` typography + `[OVERFLOW!]` detection, `[OUT-OF-BOUNDS]` checks, and `PICTURE_ELEMENT` native pixel dimensions, effective DPI, `[MISSING FILE]`, and `[DISTORTED]` aspect-ratio flags (via stdlib `struct` — no Pillow required).
+* **Compact Geodatabase Inventory:** Uses cached `arcpy.da.Describe` with automatic exact and superset-delta schema deduplication (`(same as BaseFC +2: ...)`).
+* **Clean Terminal Output:** Prints only concise 5-step progress to the ArcGIS Pro Python Window and writes the full report directly alongside the active `.aprx`.
+
+---
+
+## Quick Start
+
+### Option 1: Direct Execution in ArcGIS Pro (Recommended — Zero Install)
+
+1. Clone or download this repository anywhere on your machine (for example, `C:\Users\<you>\Documents\GitHub\arcgis-pro-state-reporter`).
+2. Open your `.aprx` in ArcGIS Pro and open the **Python Window** (**Analysis** tab → **Python** → **Python Window**).
+3. Run:
+
+```python
+exec(open(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", encoding="utf-8").read())
+```
+
+The Python Window displays a 5-step progress summary and writes `arcgis_pro_state_report_v0.6.0.txt` in the same folder as your open `.aprx`.
+
+### Option 2: Install into a Cloned ArcGIS Pro Conda Environment
+
+```bash
+pip install -e .
+```
+
+Then inside the ArcGIS Pro Python Window:
+
+```python
+import arcgis_pro_state_reporter
+arcgis_pro_state_reporter.run()
+```
+
+---
+
+## Configuration
+
+All tunable constants sit at the top of `arcgis_pro_state_reporter.py`:
+
+| Setting | Default | Purpose |
+| :--- | :--- | :--- |
+| `REPORT_FILENAME` | `f"arcgis_pro_state_report_v{__version__}.txt"` | Output filename written beside the active `.aprx`. |
+| `INCLUDE_CIM_DETAILS` | `True` | Inspect CIM renderers, marker shapes, blend modes, Maplex weights, label fonts, and layout metadata. |
+| `INCLUDE_LAYER_STATS` | `True` | Run single-pass numeric + categorical stats on visible/selected local layers. |
+| `STATS_ACTIVE_MAP_ONLY` | `True` | When multiple maps exist, skip `stats`/`cats` on inactive backup maps. |
+| `MAX_STATS_ROWS` | `25000` | Row ceiling above which `SearchCursor` stats are skipped for speed. |
+| `MAX_STATS_FIELDS` | `16` | Max numeric fields summarized per layer (`None` = all). |
+| `MAX_TEXT_STATS_FIELDS` | `8` | Max string fields summarized per layer (`None` = all). |
+| `SKIP_STAT_FIELD_PREFIXES` | `()` | Optional tuple of field-name prefixes to skip in numeric stats (e.g., `("jurisdict_",)`). |
+| `DEDUPLICATE_SCHEMAS` | `True` | Collapse repeated or minor-superset GDB schemas into concise references. |
+| `ASPECT_TOLERANCE` | `0.02` | Maximum aspect-ratio divergence (2%) before flagging `[DISTORTED]` on layout pictures. |
+
+---
+
+## Sample Output
+
+See [`examples/sample_report.txt`](examples/sample_report.txt) for a full report example. A brief excerpt:
+
+```text
+##### ArcGIS Pro State Report (v0.6.0) #####
+== Project ==
+aprx          C:\Projects\Regional_Transit\Regional_Transit.aprx
+aprx saved    2026-12-13 18:10
+default gdb   <project>\Regional_Transit.gdb
+active view   LayoutView -> Executive_Brief_11x17
+
+== Map: Regional_Analysis  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
+  label_engine=Maplex
+  [on ] Candidate_Hubs (feature)
+        src=<project>\Regional_Transit.gdb\Candidate_Hubs | renderer=UniqueValueRenderer fields=Tier classes=2 (styles=[Tier 1:diamond(4v) #D95F02/8pt, Tier 2:square(4v) #D95F02/6.5pt], outline=#FFFFFF/0.7pt) | obs_weight=1000
+        stats (n=54, 0 nulls): New_Capacity[sum=266, 4..7]; Daily_Traffic[sum=3,412,000, 29,000..195,000]
+  [on ] Counties_Coverage (feature)
+        src=<project>\Regional_Transit.gdb\Counties_Coverage | renderer=GraduatedColorsRenderer field=Unserved_Pct method=Manual classes=5 breaks=[65, 75, 85, 95, 100] (colors=[#F3F7FB, #DCE7F2, #BACFE3, #8FAFD0, #6489B0], outline=#FFFFFF/0.5pt) | labels=on [Arcade: $feature.County | Segoe UI 7.5pt semibold #1E293B, halo=#FFFFFF@92%/1.4pt | never_remove, outside_ok, callout]
+
+== Layouts (1) ==
+  Executive_Brief_11x17  (17.0 x 11.0 INCH)
+    frame 'Main_Map_Frame' -> map 'Regional_Analysis'  scale 1:2,400,000  pos=(0.35, 2.3) size=10.75x7.3
+    picture 'Integrated_Legend'  pos=(11.35, 3) size=5.3x6.75  1590x2025px (300 dpi)  src=<project>\legend_300dpi.png
+    text 'Title'  pos=(0.35, 9.9) size=10x0.6  font=Segoe UI 18pt bold #0F172A: "Regional Transit Expansion 2030"
+```
+
+---
+
+## Versioning & Releases
+
+This repository follows [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/):
+
+* The Python module filename (`arcgis_pro_state_reporter.py`) **never** contains a version number so paths, imports, and Git diffs stay stable.
+* `__version__` in `arcgis_pro_state_reporter.py` is the single source of truth (dynamically read by `pyproject.toml`).
+* Releases are tracked in [`CHANGELOG.md`](CHANGELOG.md) and tagged in Git as `vX.Y.Z` (e.g., `v0.6.0`).
+
+---
+
+## Running Tests
+
+The unit test suite mocks `arcpy` and ArcGIS CIM objects so it runs in standard Python 3.9+ without needing ArcGIS Pro installed:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+---
+
+## Requirements
+
+* **Runtime:** ArcGIS Pro 3.x (tested on 3.7.3) with its built-in Python 3 environment (`arcpy` + Python standard library only).
+* **Development / Tests:** Python 3.9+ standard library (zero third-party packages).
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

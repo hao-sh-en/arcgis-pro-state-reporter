@@ -1,0 +1,71 @@
+##### ArcGIS Pro State Report (v0.6.0) #####
+== Environment ==
+report time   2026-12-13 18:40
+ArcGIS Pro    3.7.3 (ArcGISPro)
+license       Advanced
+Python        3.13.13 on Windows
+
+== Project ==
+aprx          C:\Projects\Regional_Transit\Regional_Transit.aprx
+aprx saved    2026-12-13 18:38
+project dir   C:\Projects\Regional_Transit
+default gdb   <project>\Regional_Transit.gdb
+active map    (none)
+active view   LayoutView -> Executive_Brief_11x17
+
+== Map: Regional_Analysis  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
+  label_engine=Maplex
+  [on ] Candidate_Hubs (feature)
+        src=<project>\Regional_Transit.gdb\Candidate_Hubs | renderer=UniqueValueRenderer fields=Upgrade_Tier classes=4 (styles=[+4:square(4v) #D95F02/6.3pt, +5:poly(5v) #D95F02/7.9pt, +6:poly(6v) #D95F02/7.7pt, +7:star/poly(14v) #D95F02/9.9pt], outline=#FFFFFF/0.7pt) | obs_weight=1000
+        stats (n=54, 0 nulls): Upgrade_Tier[sum=266, 4..7]; Daily_Traffic[sum=3,412,000, 29,000..195,000]
+  [on ] Corridor_Gaps (feature)
+        src=<project>\Regional_Transit.gdb\Corridor_Gaps | renderer=UniqueValueRenderer fields=Route_Class classes=2 (styles=[Interstate:#00897B/2.6pt+casing(#FFFFFF@88%/4.2pt), State Route:#00A693/1.8pt+casing(#FFFFFF@88%/3.2pt)]) | obs_weight=700
+        stats (n=12, 0 nulls): Gap_Miles[sum=438.4, 30.2..54.8]
+        cats (n=12, 0 nulls): Route_Class[2 vals: State Route=8, Interstate=4]
+  [on ] Counties_Coverage (feature)
+        src=<project>\Regional_Transit.gdb\Counties_Coverage | renderer=GraduatedColorsRenderer field=Unserved_Pct method=Manual classes=5 breaks=[65, 75, 85, 95, 100] (colors=[#F3F7FB, #DCE7F2, #BACFE3, #8FAFD0, #6489B0], outline=#FFFFFF/0.5pt) | labels=on [Arcade: $feature.County | Segoe UI 7.5pt semibold #1E293B, halo=#FFFFFF@92%/1.4pt | never_remove, outside_ok, callout]
+        stats (n=39, 0 nulls): Unserved_Pct[sum=2,527.2, 49.02..100]; New_Ports[sum=423, 0..158]
+        cats (n=39, 0 nulls): County[39 unique]
+  [on ] World Light Gray Canvas Base (basemap)
+        src=https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Light_Gray_Base/MapServer | transparency=45%
+  [on ] Closest Facility (na)
+        solver=ClosestFacility | nd=<project>\Regional_Transit.gdb\Road_Network\Roads_ND | sublayers: Facilities=54, Incidents=80, Routes=80, [off]Point Barriers=0
+
+== Map: Backup_Draft  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
+  label_engine=Maplex | stats=skipped (inactive map)
+  [on ] Counties_Coverage (feature)
+        src=<project>\Regional_Transit.gdb\Counties_Coverage | renderer=SimpleRenderer [fill=none, outline=#000000/0.4pt]
+
+== Layouts (1) ==
+  Executive_Brief_11x17  (17.0 x 11.0 INCH)
+    frame 'Main_Map_Frame' -> map 'Regional_Analysis'  scale 1:2,400,000  pos=(0.35, 2.3) size=10.75x7.3
+    picture 'Integrated_Legend'  pos=(11.35, 3) size=5.3x6.75  1590x2025px (300 dpi)  src=<project>\legend_300dpi.png
+    text 'Title'  pos=(0.35, 9.9) size=10x0.6  font=Segoe UI 18pt bold #0F172A: "Regional Transit Expansion 2030"
+
+== Geodatabases (1) ==
+<project>\Regional_Transit.gdb
+  Road_Network/  [FeatureDataset]  sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
+  Candidate_Hubs  [FeatureClass Point]  rows=54
+      sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
+      extent: X 576751.63 .. 2551197.68  Y 81877.32 .. 1355594.75
+      fields: Upgrade_Tier:Integer, Daily_Traffic:Double
+  Corridor_Gaps  [FeatureClass Polyline]  rows=12
+      sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
+      extent: X 576751.63 .. 2551197.68  Y 81877.32 .. 1355594.75
+      fields: Route_Class:String, Gap_Miles:Double
+  Counties_Coverage  [FeatureClass Polygon]  rows=39
+      sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
+      extent: X 576751.63 .. 2551197.68  Y 81877.32 .. 1355594.75
+      fields: County:String, Unserved_Pct:Double, New_Ports:Integer
+  Road_Network\Roads_ND  [NetworkDataset]  (Geodatabase, built)
+      sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
+      sources: edges=Roads_Edges | junctions=Roads_ND_Junctions
+      attributes: Miles(Cost), Minutes(Cost)
+      travel_modes: Driving Time
+
+== Files in <project> ==
+  Regional_Transit.gdb/
+  legend_300dpi.png  184 KB  2026-12-13 18:37
+  Regional_Transit.aprx  42 KB  2026-12-13 18:38
+
+##### end of report #####
