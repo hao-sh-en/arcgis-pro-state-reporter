@@ -31,6 +31,7 @@ Changelog = "https://github.com/hao-sh-en/arcgis-pro-state-reporter/blob/main/CH
 
 [tool.setuptools]
 py-modules = ["arcgis_pro_state_reporter"]
+packages = ["modules"]
 
 [tool.setuptools.dynamic]
 version = { attr = "arcgis_pro_state_reporter.__version__" }

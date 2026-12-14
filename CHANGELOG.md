@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Refactored internal inspection operations out of `arcgis_pro_state_reporter.py` into individual modules under `modules/` (`helpers`, `cim`, `project`, `geodatabases`, `stats`, `layers`, `layouts`), keeping `arcgis_pro_state_reporter.py` as the entrypoint and single global configuration reference.
+- Updated direct zero-install ArcGIS Pro Python Window invocation to `import runpy; _ = runpy.run_path(..., run_name="__main__")` so sibling `modules/` resolve cleanly from any working directory without echoing the returned globals dict to the console.
+
+### Fixed
+- Fixed Python 3.13 `SyntaxWarning` for the raw Windows path in the module docstring.
+- Handled `RuntimeError` during optional `arcpy` import (e.g., unlicensed/headless `arcgispro-py3` environments) and stubbed `arcpy` in unit tests for fast, license-independent local test runs.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added

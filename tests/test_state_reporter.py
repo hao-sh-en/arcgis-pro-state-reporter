@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Unit tests for arcgis_pro_state_reporter (runs without ArcGIS Pro installed)."""
 
+import code
 import contextlib
 import io
 import math
 import os
+import runpy
 import struct
 import sys
 import tempfile
@@ -17,7 +19,11 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+# Keep unit tests fast and license-independent even under ArcGIS Pro's Python env
+sys.modules.setdefault("arcpy", None)
+
 import arcgis_pro_state_reporter as reporter
+import modules as reporter_modules
 
 
 def _write_png(path, w, h):
@@ -137,6 +143,80 @@ class TestReporterHelpers(unittest.TestCase):
         self.assertTrue(self.exp._is_feature_server("https://example.org/arcgis/rest/services/Parcels/FeatureServer/0"))
         self.assertFalse(self.exp._is_feature_server("https://example.org/arcgis/rest/services/Hillshade/MapServer"))
         self.assertTrue(self.exp._is_tiled_or_map_service("https://example.org/arcgis/rest/services/Hillshade/MapServer"))
+
+    def test_modular_architecture(self):
+        for mixin in (
+            reporter_modules.HelpersMixin,
+            reporter_modules.CIMMixin,
+            reporter_modules.ProjectMixin,
+            reporter_modules.GeodatabasesMixin,
+            reporter_modules.StatsMixin,
+            reporter_modules.LayersMixin,
+            reporter_modules.LayoutsMixin,
+        ):
+            self.assertTrue(issubclass(reporter.ArcGISProStateReporter, mixin))
+        self.assertIs(reporter.ArcGISProStateExporter, reporter.ArcGISProStateReporter)
+
+    def test_global_config_reference_live(self):
+        prev_max = reporter.MAX_FIELDS_SHOWN
+        prev_dec = reporter.EXTENT_DECIMALS
+        prev_dedup = reporter.DEDUPLICATE_SCHEMAS
+        try:
+            reporter.MAX_FIELDS_SHOWN = 2
+            pairs = [("A", "Integer"), ("B", "String"), ("C", "Double")]
+            self.assertEqual(self.exp._format_field_pairs(pairs), "A:Integer, B:String, ... (+1 more)")
+
+            reporter.EXTENT_DECIMALS = 1
+            self.assertEqual(self.exp._rnd(12.345), 12.3)
+
+            fields = [types.SimpleNamespace(name=f"F{i}", type="Integer") for i in range(5)]
+            seen = {}
+            self.exp._format_gdb_fields(fields, "BaseFC", seen)
+            reporter.DEDUPLICATE_SCHEMAS = False
+            out = self.exp._format_gdb_fields(fields, "CopyFC", seen)
+            self.assertNotIn("same as BaseFC", out)
+        finally:
+            reporter.MAX_FIELDS_SHOWN = prev_max
+            reporter.EXTENT_DECIMALS = prev_dec
+            reporter.DEDUPLICATE_SCHEMAS = prev_dedup
+
+    def test_runpy_entrypoint_resolves_modules_from_other_cwd(self):
+        entry = os.path.join(REPO_ROOT, "arcgis_pro_state_reporter.py")
+        orig_cwd = os.getcwd()
+        orig_path = list(sys.path)
+        saved_mods = {
+            k: v for k, v in sys.modules.items() if k == "modules" or k.startswith("modules.")
+        }
+        try:
+            for k in list(saved_mods):
+                sys.modules.pop(k, None)
+            sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.abspath(p or ".")) != os.path.normcase(REPO_ROOT)]
+            with tempfile.TemporaryDirectory() as tmpdir:
+                os.chdir(tmpdir)
+                try:
+                    ns = runpy.run_path(entry, run_name="runpy_probe")
+                finally:
+                    os.chdir(orig_cwd)
+            self.assertEqual(ns["__version__"], reporter.__version__)
+            self.assertTrue(callable(ns["run"]))
+            self.assertIn("ArcGISProStateReporter", ns)
+        finally:
+            os.chdir(orig_cwd)
+            sys.path[:] = orig_path
+            for k in list(sys.modules):
+                if k == "modules" or k.startswith("modules."):
+                    sys.modules.pop(k, None)
+            sys.modules.update(saved_mods)
+
+    def test_runpy_assignment_suppresses_repl_echo(self):
+        entry = os.path.join(REPO_ROOT, "arcgis_pro_state_reporter.py")
+        interp = code.InteractiveInterpreter()
+        buf = io.StringIO()
+        cmd = f"import runpy; _ = runpy.run_path({entry!r}, run_name='repl_probe')"
+        with contextlib.redirect_stdout(buf):
+            more = interp.runsource(cmd)
+        self.assertFalse(more)
+        self.assertEqual(buf.getvalue(), "")
 
     def test_end_to_end_with_mock_arcpy(self):
         with tempfile.TemporaryDirectory() as tmpdir:

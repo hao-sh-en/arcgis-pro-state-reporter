@@ -31,7 +31,7 @@ Follow these steps in order when preparing a new release `X.Y.Z`.
 Run byte-compilation and the full unit test suite with a Python 3.9+ interpreter (e.g., ArcGIS Pro's Python 3.13 on Windows):
 
 ```powershell
-& "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe" -m py_compile arcgis_pro_state_reporter.py
+& "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe" -m compileall -q arcgis_pro_state_reporter.py modules
 & "C:\Program Files\ArcGIS\Pro\bin\Python\envs\arcgispro-py3\python.exe" -m unittest discover -s tests -v
 ```
 
@@ -44,7 +44,7 @@ Verify that:
 Because unit tests mock `arcpy`, stop and ask the user to confirm a live test in the ArcGIS Pro Python Window on a real `.aprx`:
 
 ```python
-exec(open(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", encoding="utf-8").read())
+import runpy; _ = runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__")
 ```
 
 Confirm that:
