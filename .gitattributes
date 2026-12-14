@@ -1,0 +1,14 @@
+# Always normalize text files to LF in Git and working trees across all OSes
+* text=auto eol=lf
+
+# Windows-only scripts (if ever added)
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Explicitly protect binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.aprx binary
