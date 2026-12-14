@@ -1,4 +1,4 @@
-##### ArcGIS Pro State Report (v0.6.0) #####
+##### ArcGIS Pro State Report (v0.6.1) #####
 == Environment ==
 report time   2026-12-13 18:40
 ArcGIS Pro    3.7.3 (ArcGISPro)

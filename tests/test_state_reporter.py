@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Unit tests for arcgis_pro_state_reporter (runs without ArcGIS Pro installed)."""
 
+import code
 import contextlib
 import io
 import math
 import os
+import runpy
 import struct
 import sys
 import tempfile
@@ -17,7 +19,11 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+# Keep unit tests fast and license-independent even under ArcGIS Pro's Python env
+sys.modules.setdefault("arcpy", None)
+
 import arcgis_pro_state_reporter as reporter
+import modules as reporter_modules
 
 
 def _write_png(path, w, h):
@@ -137,6 +143,210 @@ class TestReporterHelpers(unittest.TestCase):
         self.assertTrue(self.exp._is_feature_server("https://example.org/arcgis/rest/services/Parcels/FeatureServer/0"))
         self.assertFalse(self.exp._is_feature_server("https://example.org/arcgis/rest/services/Hillshade/MapServer"))
         self.assertTrue(self.exp._is_tiled_or_map_service("https://example.org/arcgis/rest/services/Hillshade/MapServer"))
+
+    def test_modular_architecture(self):
+        for mixin in (
+            reporter_modules.HelpersMixin,
+            reporter_modules.CIMMixin,
+            reporter_modules.ProjectMixin,
+            reporter_modules.GeodatabasesMixin,
+            reporter_modules.StatsMixin,
+            reporter_modules.LayersMixin,
+            reporter_modules.LayoutsMixin,
+        ):
+            self.assertTrue(issubclass(reporter.ArcGISProStateReporter, mixin))
+        self.assertIs(reporter.ArcGISProStateExporter, reporter.ArcGISProStateReporter)
+
+    def test_global_config_reference_live(self):
+        prev_max = reporter.MAX_FIELDS_SHOWN
+        prev_dec = reporter.EXTENT_DECIMALS
+        prev_dedup = reporter.DEDUPLICATE_SCHEMAS
+        try:
+            reporter.MAX_FIELDS_SHOWN = 2
+            pairs = [("A", "Integer"), ("B", "String"), ("C", "Double")]
+            self.assertEqual(self.exp._format_field_pairs(pairs), "A:Integer, B:String, ... (+1 more)")
+
+            reporter.EXTENT_DECIMALS = 1
+            self.assertEqual(self.exp._rnd(12.345), 12.3)
+
+            fields = [types.SimpleNamespace(name=f"F{i}", type="Integer") for i in range(5)]
+            seen = {}
+            self.exp._format_gdb_fields(fields, "BaseFC", seen)
+            reporter.DEDUPLICATE_SCHEMAS = False
+            out = self.exp._format_gdb_fields(fields, "CopyFC", seen)
+            self.assertNotIn("same as BaseFC", out)
+        finally:
+            reporter.MAX_FIELDS_SHOWN = prev_max
+            reporter.EXTENT_DECIMALS = prev_dec
+            reporter.DEDUPLICATE_SCHEMAS = prev_dedup
+
+    def test_runpy_entrypoint_resolves_modules_from_other_cwd(self):
+        entry = os.path.join(REPO_ROOT, "arcgis_pro_state_reporter.py")
+        orig_cwd = os.getcwd()
+        orig_path = list(sys.path)
+        saved_mods = {
+            k: v for k, v in sys.modules.items() if k == "modules" or k.startswith("modules.")
+        }
+        try:
+            for k in list(saved_mods):
+                sys.modules.pop(k, None)
+            sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.abspath(p or ".")) != os.path.normcase(REPO_ROOT)]
+            with tempfile.TemporaryDirectory() as tmpdir:
+                os.chdir(tmpdir)
+                try:
+                    ns = runpy.run_path(entry, run_name="runpy_probe")
+                finally:
+                    os.chdir(orig_cwd)
+            self.assertEqual(ns["__version__"], reporter.__version__)
+            self.assertTrue(callable(ns["run"]))
+            self.assertIn("ArcGISProStateReporter", ns)
+        finally:
+            os.chdir(orig_cwd)
+            sys.path[:] = orig_path
+            for k in list(sys.modules):
+                if k == "modules" or k.startswith("modules."):
+                    sys.modules.pop(k, None)
+            sys.modules.update(saved_mods)
+
+    def test_runpy_assignment_suppresses_repl_echo(self):
+        entry = os.path.join(REPO_ROOT, "arcgis_pro_state_reporter.py")
+        interp = code.InteractiveInterpreter()
+        buf = io.StringIO()
+        cmd = f"import runpy; _ = runpy.run_path({entry!r}, run_name='repl_probe')"
+        with contextlib.redirect_stdout(buf):
+            more = interp.runsource(cmd)
+        self.assertFalse(more)
+        self.assertEqual(buf.getvalue(), "")
+
+    def test_runpy_main_reloads_stale_sibling_modules(self):
+        entry = os.path.join(REPO_ROOT, "arcgis_pro_state_reporter.py")
+        saved_mods = {
+            k: v for k, v in sys.modules.items() if k == "modules" or k.startswith("modules.")
+        }
+        try:
+            sys.modules["modules.stats"]._STALE_SENTINEL = True
+            self.assertTrue(getattr(sys.modules["modules.stats"], "_STALE_SENTINEL", False))
+            with self.assertRaises(SystemExit):
+                runpy.run_path(entry, run_name="__main__")
+            self.assertFalse(hasattr(sys.modules["modules.stats"], "_STALE_SENTINEL"))
+        finally:
+            for k in list(sys.modules):
+                if k == "modules" or k.startswith("modules."):
+                    sys.modules.pop(k, None)
+            sys.modules.update(saved_mods)
+
+    def test_numeric_suffix_noise_filtering(self):
+        fields = [
+            types.SimpleNamespace(name=n, type="Integer")
+            for n in (
+                "JURISDICT_SYST_ID",
+                "JURISDICT_TYPE_CD",
+                "JURISDICT_DESG_CD",
+                "JURISDICT_FIPS_DESG_CD",
+                "Parcel_OID",
+                "Src_FID",
+                "State_Code",
+                "County_FIPS",
+                "Join_Key",
+                "AdminTbl.District_ID",
+                "Upgrade_Ports",
+                "Join_Count",
+                "RT_TYPEB",
+                "Gap_Miles",
+                "P2_Eligible",
+                "BARM",
+                "EARM",
+                "MF5_Renter_Tot",
+                "P3_New_L2_Ports",
+            )
+        ]
+        src = "mock_numeric_fc"
+        self.exp._desc_cache[self.exp._norm_key(src)] = ({"fields": fields}, True)
+        num_fields, text_fields = self.exp._stat_field_lists(None, src, has_joins=False)
+        self.assertEqual(
+            num_fields,
+            [
+                "Upgrade_Ports",
+                "Join_Count",
+                "RT_TYPEB",
+                "Gap_Miles",
+                "P2_Eligible",
+                "BARM",
+                "EARM",
+                "MF5_Renter_Tot",
+                "P3_New_L2_Ports",
+            ],
+        )
+        self.assertEqual(text_fields, [])
+
+    def test_text_suffix_noise_filtering(self):
+        fields = [
+            types.SimpleNamespace(name=n, type="String")
+            for n in (
+                "Station_Phone",
+                "EV_Network_Web",
+                "Agency_URL",
+                "Portal_Website",
+                "Contact_Email",
+                "Situs_Address",
+                "Intersection_Directions",
+                "Sites.Support_Phone",
+                "City",
+                "County",
+                "RT_TYPEA",
+                "Cap_Tier",
+            )
+        ]
+        src = "mock_text_fc"
+        self.exp._desc_cache[self.exp._norm_key(src)] = ({"fields": fields}, True)
+        num_fields, text_fields = self.exp._stat_field_lists(None, src, has_joins=False)
+        self.assertEqual(num_fields, [])
+        self.assertEqual(text_fields, ["City", "County", "RT_TYPEA", "Cap_Tier"])
+
+    def test_runtime_skip_overrides(self):
+        custom = reporter.ArcGISProStateReporter(
+            skip_stat_prefixes=("custom_",),
+            skip_stat_suffixes=("_num",),
+            skip_text_stat_suffixes=("_memo",),
+        )
+        fields = [
+            types.SimpleNamespace(name="Custom_Metric", type="Double"),
+            types.SimpleNamespace(name="Route_Num", type="Integer"),
+            types.SimpleNamespace(name="Site_ID", type="Integer"),
+            types.SimpleNamespace(name="Upgrade_Ports", type="Integer"),
+            types.SimpleNamespace(name="Field_Memo", type="String"),
+            types.SimpleNamespace(name="Station_Phone", type="String"),
+            types.SimpleNamespace(name="County", type="String"),
+        ]
+        src = "mock_override_fc"
+        custom._desc_cache[custom._norm_key(src)] = ({"fields": fields}, True)
+        num_fields, text_fields = custom._stat_field_lists(None, src, has_joins=False)
+        self.assertEqual(num_fields, ["Site_ID", "Upgrade_Ports"])
+        self.assertEqual(text_fields, ["Station_Phone", "County"])
+
+        # Verify run() forwards runtime override kwargs to ArcGISProStateReporter
+        captured = {}
+        orig_cls = reporter.ArcGISProStateReporter
+
+        class SpyReporter:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def run(self):
+                return "ok"
+
+        reporter.ArcGISProStateReporter = SpyReporter
+        try:
+            res = reporter.run(
+                skip_stat_prefixes=("jurisdict_",),
+                skip_stat_suffixes=("_id", "_cd"),
+            )
+        finally:
+            reporter.ArcGISProStateReporter = orig_cls
+
+        self.assertEqual(res, "ok")
+        self.assertEqual(captured["skip_stat_prefixes"], ("jurisdict_",))
+        self.assertEqual(captured["skip_stat_suffixes"], ("_id", "_cd"))
 
     def test_end_to_end_with_mock_arcpy(self):
         with tempfile.TemporaryDirectory() as tmpdir:

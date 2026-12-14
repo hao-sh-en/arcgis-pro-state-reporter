@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-14
+
+### Added
+- Universal numeric noise-field suffix filtering (`SKIP_STAT_FIELD_SUFFIXES = ("_id", "_oid", "_fid", "_cd", "_code", "_fips", "_key")`) to exclude non-additive ID and admin code columns from layer `stats`.
+- Universal text/categorical noise-field suffix filtering (`SKIP_TEXT_STAT_FIELD_SUFFIXES = ("_url", "_web", "_website", "_phone", "_email", "_address", "_directions")`) to exclude suffixed contact/URL/free-text columns from `cats`.
+- Optional runtime override arguments on `run()` and `ArcGISProStateReporter()` (`skip_stat_prefixes`, `skip_stat_suffixes`, `skip_text_stat_suffixes`) for per-run filtering without editing installed files.
+
+### Changed
+- Refactored internal inspection operations out of `arcgis_pro_state_reporter.py` into individual modules under `modules/` (`helpers`, `cim`, `project`, `geodatabases`, `stats`, `layers`, `layouts`), keeping `arcgis_pro_state_reporter.py` as the entrypoint and single global configuration reference.
+- Updated direct zero-install ArcGIS Pro Python Window invocation to `import runpy; _ = runpy.run_path(..., run_name="__main__")` so sibling `modules/` resolve cleanly from any working directory without echoing the returned globals dict to the console, and automatically reload sibling `modules.*` on `__main__` re-runs in persistent ArcGIS Pro sessions.
+
+### Fixed
+- Fixed Python 3.13 `SyntaxWarning` for the raw Windows path in the module docstring.
+- Handled `RuntimeError` during optional `arcpy` import (e.g., unlicensed/headless `arcgispro-py3` environments) and stubbed `arcpy` in unit tests for fast, license-independent local test runs.
+
 ## [0.6.0] - 2026-12-13
 
 ### Added

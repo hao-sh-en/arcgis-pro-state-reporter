@@ -7,7 +7,7 @@
 
 A fast, zero-dependency, **strictly read-only** Python utility that exports a structured text snapshot of the currently open ArcGIS Pro project (`.aprx`).
 
-Designed for **reproducible GIS troubleshooting, cartography & layout QA, and AI-assisted ArcGIS Pro workflows** — run one line in the ArcGIS Pro Python Window and attach the resulting `arcgis_pro_state_report_v0.6.0.txt` to share exact project state without screenshots or manual exports.
+Designed for **reproducible GIS troubleshooting, cartography & layout QA, and AI-assisted ArcGIS Pro workflows** — run one line in the ArcGIS Pro Python Window and attach the resulting `arcgis_pro_state_report_v0.6.1.txt` to share exact project state without screenshots or manual exports.
 
 ---
 
@@ -36,10 +36,12 @@ Designed for **reproducible GIS troubleshooting, cartography & layout QA, and AI
 3. Run:
 
 ```python
-exec(open(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", encoding="utf-8").read())
+import runpy; _ = runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__")
 ```
 
-The Python Window displays a 5-step progress summary and writes `arcgis_pro_state_report_v0.6.0.txt` in the same folder as your open `.aprx`.
+*(Using `_ = runpy.run_path(...)` sets `__file__` automatically so `arcgis_pro_state_reporter.py` locates its sibling `modules/` package from any working directory without installing, while `_ =` prevents the ArcGIS Pro Python Window from printing the module globals dictionary returned by `runpy.run_path`. If you installed via `pip install -e .` or added the repo folder to `sys.path`, `exec(open(..., encoding="utf-8").read())` also works.)*
+
+The Python Window displays a 5-step progress summary and writes `arcgis_pro_state_report_v0.6.1.txt` in the same folder as your open `.aprx`.
 
 ### Option 2: Install into a Cloned ArcGIS Pro Conda Environment
 
@@ -52,6 +54,8 @@ Then inside the ArcGIS Pro Python Window:
 ```python
 import arcgis_pro_state_reporter
 arcgis_pro_state_reporter.run()
+# Or with optional per-run field filter overrides:
+# arcgis_pro_state_reporter.run(skip_stat_prefixes=("jurisdict_",))
 ```
 
 ---
@@ -70,6 +74,8 @@ All tunable constants sit at the top of `arcgis_pro_state_reporter.py`:
 | `MAX_STATS_FIELDS` | `16` | Max numeric fields summarized per layer (`None` = all). |
 | `MAX_TEXT_STATS_FIELDS` | `8` | Max string fields summarized per layer (`None` = all). |
 | `SKIP_STAT_FIELD_PREFIXES` | `()` | Optional tuple of field-name prefixes to skip in numeric stats (e.g., `("jurisdict_",)`). |
+| `SKIP_STAT_FIELD_SUFFIXES` | `("_id", "_oid", "_fid", "_cd", "_code", "_fips", "_key")` | Universal numeric ID/code suffixes skipped in `stats`. |
+| `SKIP_TEXT_STAT_FIELD_SUFFIXES` | `("_url", "_web", "_website", "_phone", "_email", "_address", "_directions")` | Universal contact/URL/free-text suffixes skipped in `cats`. |
 | `DEDUPLICATE_SCHEMAS` | `True` | Collapse repeated or minor-superset GDB schemas into concise references. |
 | `ASPECT_TOLERANCE` | `0.02` | Maximum aspect-ratio divergence (2%) before flagging `[DISTORTED]` on layout pictures. |
 
@@ -80,7 +86,7 @@ All tunable constants sit at the top of `arcgis_pro_state_reporter.py`:
 See [`examples/sample_report.txt`](examples/sample_report.txt) for a full report example. A brief excerpt:
 
 ```text
-##### ArcGIS Pro State Report (v0.6.0) #####
+##### ArcGIS Pro State Report (v0.6.1) #####
 == Project ==
 aprx          C:\Projects\Regional_Transit\Regional_Transit.aprx
 aprx saved    2026-12-13 18:10
@@ -110,7 +116,7 @@ This repository follows [Semantic Versioning](https://semver.org/) and [Keep a C
 
 * The Python module filename (`arcgis_pro_state_reporter.py`) **never** contains a version number so paths, imports, and Git diffs stay stable.
 * `__version__` in `arcgis_pro_state_reporter.py` is the single source of truth (dynamically read by `pyproject.toml`).
-* Releases are tracked in [`CHANGELOG.md`](CHANGELOG.md) and tagged in Git as `vX.Y.Z` (e.g., `v0.6.0`).
+* Releases are tracked in [`CHANGELOG.md`](CHANGELOG.md) and tagged in Git as `vX.Y.Z` (e.g., `v0.6.1`).
 
 ---
 
