@@ -8,11 +8,32 @@ from collections import Counter
 class StatsMixin:
     """Computes compact numeric and text cardinality summaries for local layers/tables."""
 
-    @classmethod
-    def _is_skipped_numeric_field(cls, base_low):
-        if base_low in cls._cfg("_SKIP_STAT_FIELD_NAMES"):
+    def _is_skipped_numeric_field(self, base_low):
+        if base_low in self._cfg("_SKIP_STAT_FIELD_NAMES"):
             return True
-        return any(base_low.startswith(pref.lower()) for pref in cls._cfg("SKIP_STAT_FIELD_PREFIXES"))
+        prefixes = (
+            self._skip_stat_prefixes
+            if self._skip_stat_prefixes is not None
+            else self._cfg("SKIP_STAT_FIELD_PREFIXES")
+        )
+        if any(base_low.startswith(str(pref).lower()) for pref in prefixes):
+            return True
+        suffixes = (
+            self._skip_stat_suffixes
+            if self._skip_stat_suffixes is not None
+            else self._cfg("SKIP_STAT_FIELD_SUFFIXES")
+        )
+        return any(base_low.endswith(str(suf).lower()) for suf in suffixes)
+
+    def _is_skipped_text_field(self, base_low):
+        if base_low in self._cfg("_SKIP_TEXT_STAT_FIELD_NAMES"):
+            return True
+        suffixes = (
+            self._skip_text_stat_suffixes
+            if self._skip_text_stat_suffixes is not None
+            else self._cfg("SKIP_TEXT_STAT_FIELD_SUFFIXES")
+        )
+        return any(base_low.endswith(str(suf).lower()) for suf in suffixes)
 
     def _stat_field_lists(self, obj, src, has_joins):
         """Return (numeric_fields, text_fields) excluding noise/ID/admin/free-text columns."""
@@ -30,7 +51,6 @@ class StatsMixin:
                 raw_fields = []
 
         numeric_types = self._cfg("_NUMERIC_FIELD_TYPES")
-        skip_text_names = self._cfg("_SKIP_TEXT_STAT_FIELD_NAMES")
         num_fields = []
         text_fields = []
         for f in raw_fields or []:
@@ -39,7 +59,7 @@ class StatsMixin:
             base_low = fname.lower().rsplit(".", 1)[-1]
             if ftype in numeric_types and not self._is_skipped_numeric_field(base_low):
                 num_fields.append(fname)
-            elif ftype == "String" and base_low not in skip_text_names:
+            elif ftype == "String" and not self._is_skipped_text_field(base_low):
                 text_fields.append(fname)
         return num_fields, text_fields
 

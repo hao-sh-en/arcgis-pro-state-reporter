@@ -18,12 +18,13 @@ Or import as a module (after ``pip install -e .`` or adding the repo to ``sys.pa
     arcgis_pro_state_reporter.run()
 """
 
+import importlib
 import os
 import re
 import sys
 import time
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 _ARCPY_IMPORT_ERROR = None
 try:
@@ -69,6 +70,15 @@ IGNORE_PROJECT_ENTRIES = {
 
 _NUMERIC_FIELD_TYPES = {"SmallInteger", "Integer", "BigInteger", "Single", "Double"}
 SKIP_STAT_FIELD_PREFIXES = ()   # Optional prefixes to skip in numeric stats (e.g., ("jurisdict_",))
+SKIP_STAT_FIELD_SUFFIXES = (    # Universal numeric ID/code suffixes to skip in stats
+    "_id",
+    "_oid",
+    "_fid",
+    "_cd",
+    "_code",
+    "_fips",
+    "_key",
+)
 _SKIP_STAT_FIELD_NAMES = {
     "objectid",
     "objectid_1",
@@ -119,6 +129,15 @@ _SKIP_TEXT_STAT_FIELD_NAMES = {
     "description",
     "comments",
 }
+SKIP_TEXT_STAT_FIELD_SUFFIXES = (   # Universal free-text/contact suffixes to skip in cats
+    "_url",
+    "_web",
+    "_website",
+    "_phone",
+    "_email",
+    "_address",
+    "_directions",
+)
 
 _ARC_FMT_TAG_RE = re.compile(
     r"</?(?:FNT|CLR|BOL|ITA|UND|ACP|SCP|SUB|SUP|LIN|CHR|WRD|PART)\b[^>]*>",
@@ -148,8 +167,25 @@ _UNIT_TO_INCHES = {
 _THIS_FILE = globals().get("__file__")
 if _THIS_FILE:
     _BASE_DIR = os.path.dirname(os.path.abspath(_THIS_FILE))
-    if os.path.isdir(os.path.join(_BASE_DIR, "modules")) and _BASE_DIR not in sys.path:
-        sys.path.insert(0, _BASE_DIR)
+    _SIBLING_MODULES_DIR = os.path.join(_BASE_DIR, "modules")
+    if os.path.isdir(_SIBLING_MODULES_DIR):
+        if _BASE_DIR not in sys.path:
+            sys.path.insert(0, _BASE_DIR)
+        if __name__ == "__main__":
+            _mods_prefix = os.path.normcase(os.path.abspath(_SIBLING_MODULES_DIR))
+            for _mod_name in list(sys.modules):
+                if _mod_name == "modules" or _mod_name.startswith("modules."):
+                    _mod_obj = sys.modules.get(_mod_name)
+                    _mod_file = getattr(_mod_obj, "__file__", None) or ""
+                    _mod_paths = list(getattr(_mod_obj, "__path__", []) or [])
+                    _targets = ([_mod_file] if _mod_file else []) + _mod_paths
+                    if not _targets or any(
+                        os.path.normcase(os.path.abspath(p)) == _mods_prefix
+                        or os.path.normcase(os.path.abspath(p)).startswith(_mods_prefix + os.sep)
+                        for p in _targets
+                    ):
+                        sys.modules.pop(_mod_name, None)
+            importlib.invalidate_caches()
 
 try:
     from modules import (
@@ -185,7 +221,20 @@ class ArcGISProStateReporter(
 
     _GLOBAL_REF = globals()
 
-    def __init__(self):
+    @staticmethod
+    def _normalize_str_tuple(val):
+        if val is None:
+            return None
+        if isinstance(val, str):
+            return (val.lower(),)
+        return tuple(str(x).lower() for x in val)
+
+    def __init__(
+        self,
+        skip_stat_prefixes=None,
+        skip_stat_suffixes=None,
+        skip_text_stat_suffixes=None,
+    ):
         self.lines = []
         self.notes = []
         self.aprx = None
@@ -194,6 +243,9 @@ class ArcGISProStateReporter(
         self._count_cache = {}
         self._stats_cache = {}
         self._aprx_stale = False
+        self._skip_stat_prefixes = self._normalize_str_tuple(skip_stat_prefixes)
+        self._skip_stat_suffixes = self._normalize_str_tuple(skip_stat_suffixes)
+        self._skip_text_stat_suffixes = self._normalize_str_tuple(skip_text_stat_suffixes)
 
     # ---- orchestrator -------------------------------------------------------
     def run(self):
@@ -261,9 +313,13 @@ class ArcGISProStateReporter(
 ArcGISProStateExporter = ArcGISProStateReporter  # Backwards-compatible alias
 
 
-def run():
+def run(skip_stat_prefixes=None, skip_stat_suffixes=None, skip_text_stat_suffixes=None):
     """Run the state reporter against the currently open ArcGIS Pro project."""
-    return ArcGISProStateReporter().run()
+    return ArcGISProStateReporter(
+        skip_stat_prefixes=skip_stat_prefixes,
+        skip_stat_suffixes=skip_stat_suffixes,
+        skip_text_stat_suffixes=skip_text_stat_suffixes,
+    ).run()
 
 
 def main():
