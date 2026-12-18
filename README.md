@@ -31,7 +31,7 @@ Designed for **reproducible GIS troubleshooting, cartography & layout QA, and AI
 
 ### Option 1: Direct Execution in ArcGIS Pro (Recommended — Zero Install)
 
-1. Clone or download this repository anywhere on your machine (for example, `C:\Users\<you>\Documents\GitHub\arcgis-pro-state-reporter`).
+1. Clone or download this repository anywhere on your machine (for example, `C:\Users\<you>\repos\arcgis-pro-state-reporter`).
 2. Open your `.aprx` in ArcGIS Pro and open the **Python Window** (**Analysis** tab → **Python** → **Python Window**).
 3. Run:
 
