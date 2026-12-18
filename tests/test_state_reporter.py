@@ -208,6 +208,16 @@ class TestReporterHelpers(unittest.TestCase):
                     sys.modules.pop(k, None)
             sys.modules.update(saved_mods)
 
+    def test_runpy_clear_suppresses_repl_echo(self):
+        entry = os.path.join(REPO_ROOT, "arcgis_pro_state_reporter.py")
+        interp = code.InteractiveInterpreter()
+        buf = io.StringIO()
+        cmd = f"import runpy; runpy.run_path({entry!r}, run_name='repl_probe').clear()"
+        with contextlib.redirect_stdout(buf):
+            more = interp.runsource(cmd)
+        self.assertFalse(more)
+        self.assertEqual(buf.getvalue(), "")
+
     def test_runpy_assignment_suppresses_repl_echo(self):
         entry = os.path.join(REPO_ROOT, "arcgis_pro_state_reporter.py")
         interp = code.InteractiveInterpreter()

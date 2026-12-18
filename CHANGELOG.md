@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Updated documented direct ArcGIS Pro Python Window invocation from `_ = runpy.run_path(...)` to `runpy.run_path(..., run_name="__main__").clear()` so the expression always evaluates to `None` and never echoes the returned globals dict in interactive consoles.
+
 ## [0.6.1] - 2026-12-14
 
 ### Added

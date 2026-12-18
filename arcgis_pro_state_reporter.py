@@ -11,7 +11,7 @@ This file is the entrypoint and global configuration reference; operational
 logic lives in individual modules under ``modules/``.
 
 Run from the ArcGIS Pro Python window (Analysis > Python > Python Window):
-    import runpy; _ = runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__")
+    import runpy; runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__").clear()
 
 Or import as a module (after ``pip install -e .`` or adding the repo to ``sys.path``):
     import arcgis_pro_state_reporter
@@ -200,7 +200,7 @@ try:
 except ImportError as _exc:
     raise ImportError(
         "Could not import the 'modules' package for arcgis_pro_state_reporter. "
-        "Run via `import runpy; _ = runpy.run_path(r'...\\arcgis_pro_state_reporter.py', run_name='__main__')`, "
+        "Run via `import runpy; runpy.run_path(r'...\\arcgis_pro_state_reporter.py', run_name='__main__').clear()`, "
         "add the repository folder to sys.path, or install with `pip install -e .`."
     ) from _exc
 

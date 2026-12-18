@@ -9,7 +9,7 @@ This repository provides a fast, zero-dependency, **strictly read-only** Python 
 3. **Remote service safety:** Never call `arcpy.management.GetCount` or `arcpy.da.SearchCursor` on remote web/service layers. Only run metadata-only `arcpy.ListFields` on top-level `FeatureServer` layers (skip `MapServer`/tiled services and child sublayers containing `\` in `longName`).
 4. **Defensive ArcGIS / CIM access:** ArcGIS Pro versions, layer types, and CIM objects vary widely. Guard attribute and CIM lookups defensively so partial inspection failures degrade gracefully instead of aborting the report.
 5. **Dual entry-point compatibility:** Preserve both execution modes documented in `README.md`:
-   * Direct execution in the ArcGIS Pro Python Window: `import runpy; _ = runpy.run_path(r"...\arcgis_pro_state_reporter.py", run_name="__main__")` (assign to `_` so interactive consoles do not echo the returned globals dict; keep `exec(open(...).read())` working when installed or on `sys.path`)
+   * Direct execution in the ArcGIS Pro Python Window: `import runpy; runpy.run_path(r"...\arcgis_pro_state_reporter.py", run_name="__main__").clear()` (call `.clear()` so the expression evaluates to `None` and interactive consoles never echo the returned globals dict; keep `exec(open(...).read())` working when installed or on `sys.path`)
    * Module import: `import arcgis_pro_state_reporter; arcgis_pro_state_reporter.run()`
 6. **Clean terminal output:** Keep stdout limited to concise 5-step progress logging; write the full report exclusively to `REPORT_FILENAME` beside the active `.aprx`.
 

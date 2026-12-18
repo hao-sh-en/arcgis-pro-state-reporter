@@ -44,7 +44,7 @@ Verify that:
 Because unit tests mock `arcpy`, stop and ask the user to confirm a live test in the ArcGIS Pro Python Window on a real `.aprx`:
 
 ```python
-import runpy; _ = runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__")
+import runpy; runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__").clear()
 ```
 
 Confirm that:

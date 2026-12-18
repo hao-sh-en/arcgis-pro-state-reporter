@@ -36,10 +36,10 @@ Designed for **reproducible GIS troubleshooting, cartography & layout QA, and AI
 3. Run:
 
 ```python
-import runpy; _ = runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__")
+import runpy; runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__").clear()
 ```
 
-*(Using `_ = runpy.run_path(...)` sets `__file__` automatically so `arcgis_pro_state_reporter.py` locates its sibling `modules/` package from any working directory without installing, while `_ =` prevents the ArcGIS Pro Python Window from printing the module globals dictionary returned by `runpy.run_path`. If you installed via `pip install -e .` or added the repo folder to `sys.path`, `exec(open(..., encoding="utf-8").read())` also works.)*
+*(Using `runpy.run_path(...).clear()` sets `__file__` automatically so `arcgis_pro_state_reporter.py` locates its sibling `modules/` package from any working directory without installing, while `.clear()` returns `None` and frees the temporary globals dict so the ArcGIS Pro Python Window never echoes it to the console. If you installed via `pip install -e .` or added the repo folder to `sys.path`, `exec(open(..., encoding="utf-8").read())` also works.)*
 
 The Python Window displays a 5-step progress summary and writes `arcgis_pro_state_report_v0.6.1.txt` in the same folder as your open `.aprx`.
 
