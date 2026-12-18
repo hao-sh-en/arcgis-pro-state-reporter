@@ -9,6 +9,8 @@ A fast, zero-dependency, **strictly read-only** Python utility that exports a st
 
 Designed for **reproducible GIS troubleshooting, cartography & layout QA, and AI-assisted ArcGIS Pro workflows** — run one line in the ArcGIS Pro Python Window and attach the resulting `arcgis_pro_state_report_v0.7.0.txt` to share exact project state without screenshots or manual exports.
 
+*(Affectionately known as **ArcGIS "Prostate" Reporter** — strictly non-invasive and read-only, we promise.)*
+
 ---
 
 ## Key Features

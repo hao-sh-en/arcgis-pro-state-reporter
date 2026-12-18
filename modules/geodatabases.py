@@ -2,6 +2,7 @@
 """Geodatabase discovery, dataset inspection, NetworkDatasets, and schema deduplication."""
 
 import datetime as dt
+import math
 import os
 
 
@@ -128,7 +129,7 @@ class GeodatabasesMixin:
 
         # NetworkDataset has no row count — report clean structured network metadata
         if dtype == "NetworkDataset":
-            self._report_network_dataset(rel_name, desc_pair)
+            self._report_network_dataset(rel_name, desc_pair, path=path)
             return
 
         try:
@@ -159,11 +160,19 @@ class GeodatabasesMixin:
                 wkid = self._try(sr, "factoryCode", 0)
                 self.out(f"      sr: {sr_name} (WKID {wkid})")
             ext = self._desc_get(desc_pair, "extent")
-            if ext is not None and self._try(ext, "XMin") is not None:
-                self.out(
-                    f"      extent: X {self._rnd(ext.XMin)} .. {self._rnd(ext.XMax)}  "
-                    f"Y {self._rnd(ext.YMin)} .. {self._rnd(ext.YMax)}"
-                )
+            if ext is not None:
+                xmin = self._try(ext, "XMin")
+                xmax = self._try(ext, "XMax")
+                ymin = self._try(ext, "YMin")
+                ymax = self._try(ext, "YMax")
+                if all(
+                    isinstance(v, (int, float)) and not (math.isnan(float(v)) or math.isinf(float(v)))
+                    for v in (xmin, xmax, ymin, ymax)
+                ):
+                    self.out(
+                        f"      extent: X {self._rnd(xmin)} .. {self._rnd(xmax)}  "
+                        f"Y {self._rnd(ymin)} .. {self._rnd(ymax)}"
+                    )
 
         if dtype == "RasterDataset":
             cw = self._desc_get(desc_pair, "meanCellWidth")
@@ -207,28 +216,98 @@ class GeodatabasesMixin:
             return "Z_COORDINATES"
         return s
 
-    def _report_network_dataset(self, rel_name, desc_pair):
-        """Format NetworkDataset metadata cleanly without dumping raw Python dicts."""
-        built = self._desc_get(desc_pair, "isBuilt")
-        if built is None:
-            bstatus = self._desc_get(desc_pair, "buildStatus")
-            if isinstance(bstatus, bool):
-                built = bstatus
-            elif bstatus is not None:
-                low = str(bstatus).strip().lower()
-                if low:
-                    built = ("unbuilt" not in low) and (low not in ("false", "0", "no", "notbuilt"))
+    @staticmethod
+    def _parse_built_flag(built_val, status_val=None):
+        if isinstance(built_val, bool):
+            return built_val
+        if built_val is not None:
+            low = str(built_val).strip().lower()
+            if low in ("true", "1", "yes", "built"):
+                return True
+            if low in ("false", "0", "no", "unbuilt", "notbuilt"):
+                return False
+        if isinstance(status_val, bool):
+            return status_val
+        if status_val is not None:
+            low = str(status_val).strip().lower()
+            if low:
+                return ("unbuilt" not in low) and (low not in ("false", "0", "no", "notbuilt"))
+        return None
 
-        elev = self._normalize_elevation_model(self._desc_get(desc_pair, "elevationModel"))
-
-        raw_tm = self._desc_get(desc_pair, "travelModes")
-        tmode_names = []
+    def _extract_travel_mode_names(self, raw_tm):
+        names = []
         if isinstance(raw_tm, dict):
-            tmode_names = [str(k) for k in raw_tm.keys()]
+            names = [str(k) for k in raw_tm.keys()]
         elif raw_tm:
             for tm in raw_tm:
                 nm = self._item_get(tm, "name", "Name", "travelModeName", default=None)
-                tmode_names.append(str(nm) if nm is not None else str(tm))
+                names.append(str(nm) if nm is not None else str(tm))
+        return names
+
+    def _report_network_dataset(self, rel_name, desc_pair, path=None):
+        """Format NetworkDataset metadata cleanly without dumping raw Python dicts."""
+        built = self._parse_built_flag(
+            self._desc_get(desc_pair, "isBuilt"),
+            self._desc_get(desc_pair, "buildStatus"),
+        )
+        elev = self._normalize_elevation_model(self._desc_get(desc_pair, "elevationModel"))
+        tmode_names = self._extract_travel_mode_names(self._desc_get(desc_pair, "travelModes"))
+        raw_attrs = list(self._desc_get(desc_pair, "attributes") or [])
+
+        def _attrs_have_usage(attr_list):
+            return any(
+                self._item_get(a, "usageType", "UsageType", "attributeUsageType", default=None)
+                for a in (attr_list or [])
+            )
+
+        arcpy_mod = self._arcpy()
+        # arcpy.da.Describe omits isBuilt, travelModes, and attribute usageType on NetworkDatasets
+        # in ArcGIS Pro 3.x; fall back cleanly to classic Describe / nax / na.GetTravelModes.
+        if path and arcpy_mod is not None:
+            need_classic = (
+                built is None
+                or elev is None
+                or not tmode_names
+                or not raw_attrs
+                or not _attrs_have_usage(raw_attrs)
+            )
+            if need_classic and desc_pair[1] and hasattr(arcpy_mod, "Describe"):
+                try:
+                    classic = arcpy_mod.Describe(path)
+                    if built is None:
+                        built = self._parse_built_flag(
+                            self._try(classic, "isBuilt"),
+                            self._try(classic, "buildStatus"),
+                        )
+                    if elev is None:
+                        elev = self._normalize_elevation_model(self._try(classic, "elevationModel"))
+                    if not tmode_names:
+                        tmode_names = self._extract_travel_mode_names(self._try(classic, "travelModes"))
+                    classic_attrs = list(self._try(classic, "attributes") or [])
+                    if classic_attrs and (not raw_attrs or not _attrs_have_usage(raw_attrs)):
+                        raw_attrs = classic_attrs
+                except Exception:
+                    pass
+
+            if (built is None or not tmode_names) and hasattr(arcpy_mod, "nax"):
+                nd_cls = self._try(arcpy_mod.nax, "NetworkDataset")
+                if nd_cls is not None:
+                    try:
+                        nds = nd_cls(path)
+                        if built is None:
+                            built = self._parse_built_flag(self._try(nds, "isBuilt"))
+                        if not tmode_names:
+                            tmode_names = self._extract_travel_mode_names(self._try(nds, "travelModes"))
+                    except Exception:
+                        pass
+
+            if not tmode_names and hasattr(arcpy_mod, "na"):
+                get_tm = self._try(arcpy_mod.na, "GetTravelModes")
+                if callable(get_tm):
+                    try:
+                        tmode_names = self._extract_travel_mode_names(get_tm(path))
+                    except Exception:
+                        pass
 
         head_bits = [f"  {rel_name}  [NetworkDataset]"]
         if built is not None:
@@ -261,10 +340,12 @@ class GeodatabasesMixin:
         costs = []
         restrictions = []
         other_attrs = []
-        for a in (self._desc_get(desc_pair, "attributes") or []):
+        for a in raw_attrs:
             aname = str(self._item_get(a, "name", "Name", default="?"))
-            usage = str(self._item_get(a, "usageType", "UsageType", default="") or "")
-            adtype = str(self._item_get(a, "dataType", "DataType", "units", default="") or "")
+            usage = str(self._item_get(a, "usageType", "UsageType", "attributeUsageType", default="") or "")
+            adtype = str(
+                self._item_get(a, "dataType", "DataType", "attributeDataType", "units", default="") or ""
+            )
             ulow = usage.lower()
             if "cost" in ulow:
                 costs.append(f"{aname} ({adtype})" if adtype else aname)
@@ -289,11 +370,13 @@ class GeodatabasesMixin:
         if summary_bits:
             self.out("      " + " | ".join(summary_bits))
 
-    def _format_preview_cell(self, val, max_len):
+    def _format_preview_cell(self, val, max_len, col_name=None):
         if val is None:
             return ""
         if isinstance(val, bool):
             return "True" if val else "False"
+        if isinstance(val, int) and col_name and "year" in str(col_name).lower() and 1800 <= val <= 2200:
+            return str(val)
         if isinstance(val, (int, float)):
             return self._fmt_stat_val(val)
         if isinstance(val, dt.datetime):
@@ -331,7 +414,12 @@ class GeodatabasesMixin:
         try:
             with self._arcpy().da.SearchCursor(path, col_names) as cur:
                 for row in cur:
-                    rows.append([self._format_preview_cell(v, max_cell_len) for v in row])
+                    rows.append(
+                        [
+                            self._format_preview_cell(v, max_cell_len, col_name=col_names[i])
+                            for i, v in enumerate(row)
+                        ]
+                    )
                     if len(rows) >= max_rows:
                         break
         except Exception as exc:

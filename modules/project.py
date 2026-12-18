@@ -39,10 +39,11 @@ class ProjectMixin:
         if active_map is not None and self._try(active_map, "name"):
             return {active_map.name}
 
-        # If currently viewing a LayoutView, treat maps referenced by its map frames as active
+        # If currently viewing a Layout / LayoutView, treat maps referenced by its map frames as active
         view = self._try(self.aprx, "activeView")
-        if view is not None and type(view).__name__ == "LayoutView":
-            lyt = self._try(view, "layout")
+        vtype = type(view).__name__ if view is not None else ""
+        if vtype in ("Layout", "LayoutView"):
+            lyt = view if vtype == "Layout" else self._try(view, "layout")
             if lyt is not None:
                 names = set()
                 try:
@@ -142,8 +143,8 @@ class ProjectMixin:
         vtype = type(view).__name__
         if vtype == "MapView":
             return (vtype, str(self._try(self._try(view, "map"), "name") or self._try(view, "name", "?")))
-        if vtype == "LayoutView":
-            return (vtype, str(self._try(self._try(view, "layout"), "name") or self._try(view, "name", "?")))
+        if vtype in ("Layout", "LayoutView"):
+            return ("Layout", str(self._try(self._try(view, "layout"), "name") or self._try(view, "name", "?")))
         return (vtype, str(self._try(view, "name") or ""))
 
     def _is_same_view(self, view, active_view):
@@ -180,7 +181,7 @@ class ProjectMixin:
             if center_str:
                 parts.append(center_str)
             return f"MapView({', '.join(parts)}){star}"
-        if vtype == "LayoutView":
+        if vtype in ("Layout", "LayoutView"):
             return f"Layout({vname}){star}"
         return f"{vtype}({vname}){star}" if vname else f"{vtype}{star}"
 

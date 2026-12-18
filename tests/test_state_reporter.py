@@ -569,6 +569,17 @@ class TestReporterHelpers(unittest.TestCase):
         self.assertIn("MapView -> Map_Method_P3  scale 1:100,000  center=(1205124, 838802)", active_str)
         self.assertIn("extent=(1150000, 800000, 1260248, 877604)", active_str)
 
+        # ArcGIS Pro 3.7.3 returns a Layout object (not LayoutView) for activeView
+        class Layout:
+            name = "Executive_Layout"
+
+            def listElements(self, wildcard=None):
+                return [types.SimpleNamespace(map=types.SimpleNamespace(name="Map_Exec"))]
+
+        self.exp.aprx = types.SimpleNamespace(activeMap=None, activeView=Layout())
+        maps = [types.SimpleNamespace(name="Map_Draft"), types.SimpleNamespace(name="Map_Exec")]
+        self.assertEqual(self.exp._active_map_names(maps), {"Map_Exec"})
+
     def test_layout_anchor_bbox_offpage_missing_and_xml_checks(self):
         class MockEl:
             def __init__(self, x, y, w, h, anchor):
@@ -819,9 +830,65 @@ class TestReporterHelpers(unittest.TestCase):
         out2 = "\n".join(self.exp.lines)
         self.assertIn("built=no  elevation=NO_ELEVATION  travel_modes=NONE", out2)
 
+        # Fallback when da.Describe omits isBuilt, travelModes, and attribute usageType
+        da_sparse = {
+            "dataType": "NetworkDataset",
+            "elevationModel": "None",
+            "spatialReference": sr,
+            "edgeSources": [{"name": "PNW_Roads"}],
+            "junctionSources": [{"name": "PNW_Highway_ND_Junctions"}],
+            "attributes": [{"name": "Length"}],
+        }
+        mock_arcpy = types.ModuleType("arcpy")
+        mock_arcpy.Describe = lambda p: types.SimpleNamespace(
+            isBuilt=True,
+            elevationModel="NO_ELEVATION",
+            travelModes=[],
+            attributes=[types.SimpleNamespace(name="Length", usageType="Cost", dataType="Double")],
+        )
+        mock_arcpy.nax = types.SimpleNamespace(
+            NetworkDataset=lambda p: types.SimpleNamespace(
+                isBuilt=True,
+                travelModes={"Driving Distance": object()},
+            )
+        )
+        prev_arcpy = reporter.arcpy
+        reporter.arcpy = mock_arcpy
+        try:
+            self.exp.lines = []
+            self.exp._report_network_dataset(
+                r"P1_Network_FD\PNW_Highway_ND",
+                (da_sparse, True),
+                path=r"C:\x.gdb\P1_Network_FD\PNW_Highway_ND",
+            )
+        finally:
+            reporter.arcpy = prev_arcpy
+        out3 = "\n".join(self.exp.lines)
+        self.assertIn("built=yes  elevation=NO_ELEVATION  travel_modes=[Driving Distance]", out3)
+        self.assertIn("costs=[Length (Double)]", out3)
+
+        # Empty 0-row FC with NaN extent omits noisy 'X nan .. nan' line
+        nan_fc_desc = {
+            "dataType": "FeatureClass",
+            "shapeType": "Polyline",
+            "hasM": False,
+            "hasZ": False,
+            "spatialReference": sr,
+            "extent": types.SimpleNamespace(XMin=float("nan"), XMax=float("nan"), YMin=float("nan"), YMax=float("nan")),
+            "fields": [],
+            "indexes": [],
+        }
+        self.exp._desc_cache[self.exp._norm_key(r"C:\x.gdb\EmptyFC")] = (nan_fc_desc, True)
+        self.exp._count_cache[self.exp._norm_key(r"C:\x.gdb\EmptyFC")] = 0
+        self.exp.lines = []
+        self.exp.report_dataset(r"C:\x.gdb\EmptyFC", r"C:\x.gdb", {}, multi_gdb=False)
+        out_nan = "\n".join(self.exp.lines)
+        self.assertIn("EmptyFC  [FeatureClass Polyline]  rows=0", out_nan)
+        self.assertNotIn("nan", out_nan.lower())
+
     def test_small_table_preview_and_runtime_override(self):
         mock_arcpy = types.ModuleType("arcpy")
-        sample_rows = [("P2_Base", 120, 45.2), ("P3_Exp", 210, 78.5)]
+        sample_rows = [("P2_Base", 2026, 7597, 45.2), ("P3_Exp", 2025, 210, 78.5)]
 
         class MockCur:
             def __init__(self, path, fields):
@@ -837,7 +904,8 @@ class TestReporterHelpers(unittest.TestCase):
         fields = [
             types.SimpleNamespace(name="OBJECTID", type="OID"),
             types.SimpleNamespace(name="Scenario", type="String"),
-            types.SimpleNamespace(name="Ports", type="Integer"),
+            types.SimpleNamespace(name="Actual_Year", type="Integer"),
+            types.SimpleNamespace(name="Record_Count", type="Integer"),
             types.SimpleNamespace(name="Cost_M", type="Double"),
         ]
 
@@ -848,9 +916,9 @@ class TestReporterHelpers(unittest.TestCase):
             self.exp._report_table_preview("mock_tbl", "Scenario_Summary", fields, 2)
             out = "\n".join(self.exp.lines)
             self.assertIn("preview (2 rows):", out)
-            self.assertIn("Scenario | Ports | Cost_M", out)
-            self.assertIn("P2_Base  | 120   | 45.2", out)
-            self.assertIn("P3_Exp   | 210   | 78.5", out)
+            self.assertIn("Scenario | Actual_Year | Record_Count | Cost_M", out)
+            self.assertIn("P2_Base  | 2026        | 7,597        | 45.2", out)
+            self.assertIn("P3_Exp   | 2025        | 210          | 78.5", out)
 
             # Exceeding max rows skips preview
             self.exp.lines = []
