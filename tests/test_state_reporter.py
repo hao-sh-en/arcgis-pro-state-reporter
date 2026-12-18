@@ -494,8 +494,462 @@ class TestReporterHelpers(unittest.TestCase):
                 content = f.read()
             self.assertIn("Ports[sum=30, 10..20]", content)
             self.assertIn("1500x900px (300 dpi)", content)
+            self.assertIn("open views    MapView(MainMap, 1:500,000)*", content)
             self.assertNotIn("[DISTORTED]", content)
             self.assertNotIn("Notes while inspecting", content)
+
+    def test_open_views_and_camera_geometry(self):
+        sr_proj = types.SimpleNamespace(
+            name="NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet",
+            factoryCode=2927,
+            type="Projected",
+        )
+        sr_geo = types.SimpleNamespace(name="GCS_WGS_1984", factoryCode=4326, type="Geographic")
+
+        class MockCam:
+            def __init__(self, scale, x, y, ext):
+                self.scale = scale
+                self.X = x
+                self.Y = y
+                self._ext = ext
+
+            def getExtent(self):
+                return self._ext
+
+        cam_p2 = MockCam(
+            500000.0,
+            1186727.4,
+            737056.8,
+            types.SimpleNamespace(XMin=1000000.2, YMin=600000.4, XMax=1373454.6, YMax=874113.2),
+        )
+        cam_p3 = MockCam(
+            100000.0,
+            1205124.1,
+            838802.2,
+            types.SimpleNamespace(XMin=1150000.0, YMin=800000.0, XMax=1260248.2, YMax=877604.4),
+        )
+        cam_geo = MockCam(
+            250000.0,
+            -122.332071,
+            47.606209,
+            types.SimpleNamespace(XMin=-122.5, YMin=47.4, XMax=-122.1, YMax=47.8),
+        )
+
+        c_geo, e_geo = self.exp._format_camera_geometry(cam_geo, sr=sr_geo, include_extent=True)
+        self.assertEqual(c_geo, "center=(-122.33207, 47.60621)")
+        self.assertEqual(e_geo, "extent=(-122.50000, 47.40000, -122.10000, 47.80000)")
+
+        class MapView:
+            def __init__(self, mname, cam):
+                self.map = types.SimpleNamespace(name=mname, spatialReference=sr_proj)
+                self.camera = cam
+
+        class LayoutView:
+            def __init__(self, lname):
+                self.layout = types.SimpleNamespace(name=lname)
+
+        v1 = MapView("Map_Method_P2", cam_p2)
+        v2 = MapView("Map_Method_P3", cam_p3)
+        v3 = LayoutView("Plate_Method_P3")
+        # Distinct wrapper instance for activeView to verify identity fallback
+        v2_wrapper = MapView("Map_Method_P3", cam_p3)
+
+        self.exp.aprx = types.SimpleNamespace(
+            activeView=v2_wrapper,
+            listViews=lambda: [v1, v2, v3],
+        )
+        open_str = self.exp._format_open_views()
+        self.assertEqual(
+            open_str,
+            "MapView(Map_Method_P2, 1:500,000, center=(1186727, 737057)), "
+            "MapView(Map_Method_P3, 1:100,000, center=(1205124, 838802))*, "
+            "Layout(Plate_Method_P3)",
+        )
+        active_str = self.exp._format_active_view()
+        self.assertIn("MapView -> Map_Method_P3  scale 1:100,000  center=(1205124, 838802)", active_str)
+        self.assertIn("extent=(1150000, 800000, 1260248, 877604)", active_str)
+
+    def test_layout_anchor_bbox_offpage_missing_and_xml_checks(self):
+        class MockEl:
+            def __init__(self, x, y, w, h, anchor):
+                self.elementPositionX = x
+                self.elementPositionY = y
+                self.elementWidth = w
+                self.elementHeight = h
+                self._anchor = anchor
+
+            def getAnchor(self):
+                return self._anchor
+
+        # TOP_LEFT_CORNER at y=3.0, height=6.75 -> y0 = -3.75 (off-page!)
+        el_tl_oob = MockEl(11.35, 3.0, 5.3, 6.75, "TOP_LEFT_CORNER")
+        self.assertEqual(self.exp._elm_bbox(el_tl_oob), (11.35, -3.75, 16.65, 3.0))
+        self.assertTrue(self.exp._is_out_of_bounds(el_tl_oob, 17.0, 11.0))
+        geom_str = self.exp._elm_geom(el_tl_oob)
+        self.assertIn("anchor=TL", geom_str)
+        self.assertIn("box=[11.35..16.65, -3.75..3]", geom_str)
+
+        # BOTTOM_LEFT_CORNER at y=3.0, height=6.75 -> y0 = 3.0..9.75 (on-page)
+        el_bl_ok = MockEl(11.35, 3.0, 5.3, 6.75, "BOTTOM_LEFT_CORNER")
+        self.assertFalse(self.exp._is_out_of_bounds(el_bl_ok, 17.0, 11.0))
+        self.assertIn("anchor=BL", self.exp._elm_geom(el_bl_ok))
+
+        # Within 0.02 tolerance is not flagged off-page
+        el_tol = MockEl(-0.015, 0.0, 1.0, 1.0, "BOTTOM_LEFT_CORNER")
+        self.assertFalse(self.exp._is_out_of_bounds(el_tol, 17.0, 11.0))
+
+        # Missing image file flagged [MISSING!]
+        missing_audit = self.exp._picture_pixel_audit(
+            r"C:\nonexistent_dir_xyz\missing_legend.png", el_bl_ok, "INCH"
+        )
+        self.assertEqual(missing_audit, "  [MISSING!]")
+
+        # XML text tag warnings
+        self.assertIn(
+            "[UNESCAPED-&!]",
+            self.exp._text_xml_warnings("Data & Sources: https://example.org/data"),
+        )
+        self.assertEqual(
+            self.exp._text_xml_warnings("Data &amp; Sources: https://example.org/data"),
+            "",
+        )
+        self.assertEqual(
+            self.exp._text_xml_warnings("Plain text with A & B and no URL"),
+            "",
+        )
+        self.assertIn(
+            "[RAW-XML?]",
+            self.exp._text_xml_warnings("Visit <LINK>https://example.org</LINK>"),
+        )
+
+    def test_layer_broken_memory_selection_and_inactive_map_counts(self):
+        mock_arcpy = types.ModuleType("arcpy")
+        cursor_called = {"count": 0}
+
+        def fail_cursor(*args, **kwargs):
+            cursor_called["count"] += 1
+            raise AssertionError("SearchCursor must not run on inactive map")
+
+        mock_arcpy.da = types.SimpleNamespace(
+            Describe=lambda p: {"shapeType": "Polygon", "spatialReference": types.SimpleNamespace(factoryCode=2927)},
+            SearchCursor=fail_cursor,
+        )
+        mock_arcpy.management = types.SimpleNamespace(
+            GetCount=lambda target: ["5"] if hasattr(target, "definitionQuery") else ["20"]
+        )
+
+        class MockLyr:
+            def __init__(self, name, src, broken=False, sel=None, dq="", blend="Alpha"):
+                self.name = name
+                self.longName = name
+                self.visible = True
+                self.isBroken = broken
+                self.isNetworkAnalystLayer = False
+                self.isGroupLayer = False
+                self.isBasemapLayer = False
+                self.isFeatureLayer = True
+                self.isRasterLayer = False
+                self.isWebLayer = False
+                self.dataSource = src
+                self.definitionQuery = dq
+                self.symbology = None
+                self.transparency = 0
+                self.showLabels = False
+                self.isTimeEnabled = False
+                self.connectionProperties = {}
+                self._sel = sel
+                self._blend = blend
+
+            def supports(self, prop):
+                return prop in ("DATASOURCE", "DEFINITIONQUERY")
+
+            def getSelectionSet(self):
+                return self._sel
+
+            def listCharts(self):
+                return []
+
+            def getDefinition(self, v):
+                return types.SimpleNamespace(blendingMode=self._blend, featureBlendingMode="None", charts=[], labelClasses=[])
+
+        prev_arcpy = reporter.arcpy
+        reporter.arcpy = mock_arcpy
+        try:
+            broken_lines = "\n".join(self.exp._layer_lines(MockLyr("DeadLayer", r"C:\x.gdb\Dead", broken=True), 2927, include_stats=False))
+            self.assertIn("[BROKEN!]", broken_lines)
+
+            mem_lines = "\n".join(self.exp._layer_lines(MockLyr("TempBuf", r"memory\TempBuf", sel=[1, 2, 3], blend="Multiply"), 2927, include_stats=False))
+            self.assertIn("[MEMORY!]", mem_lines)
+            self.assertIn("selected=3/20", mem_lines)
+            self.assertIn("blend=Multiply", mem_lines)
+
+            inactive_plain = "\n".join(self.exp._layer_lines(MockLyr("Counties", r"C:\x.gdb\Counties"), 2927, include_stats=False))
+            self.assertIn("n=20", inactive_plain)
+            self.assertNotIn("blend=", inactive_plain)
+
+            inactive_dq = "\n".join(self.exp._layer_lines(MockLyr("Filtered", r"C:\x.gdb\Counties", dq="Pop > 100"), 2927, include_stats=False))
+            self.assertIn("shown=5/20", inactive_dq)
+            self.assertEqual(cursor_called["count"], 0)
+        finally:
+            reporter.arcpy = prev_arcpy
+
+    def test_cim_dashes_multilayer_and_uvr_coded_values(self):
+        class CIMRGBColor:
+            def __init__(self, vals):
+                self.values = vals
+
+        class CIMGeometricEffectDashes:
+            def __init__(self, tmpl=None):
+                self.dashTemplate = tmpl
+
+        class CIMSolidStroke:
+            def __init__(self, col, width, effects=None):
+                self.color = col
+                self.width = width
+                self.effects = effects or []
+                self.enable = True
+
+        class CIMSolidFill:
+            def __init__(self, col):
+                self.color = col
+                self.enable = True
+
+        class CIMPolygonSymbol:
+            def __init__(self, layers):
+                self.symbolLayers = layers
+
+        class CIMLineSymbol:
+            def __init__(self, layers):
+                self.symbolLayers = layers
+
+        class CIMVectorMarker:
+            def __init__(self, size, sym, geom):
+                self.size = size
+                self.markerGraphics = [types.SimpleNamespace(symbol=sym, geometry=geom)]
+                self.enable = True
+
+        class CIMPointSymbol:
+            def __init__(self, layers):
+                self.symbolLayers = layers
+
+        class CIMSimpleRenderer:
+            def __init__(self, sym):
+                self.symbol = sym
+
+        class CIMUniqueValueRenderer:
+            def __init__(self, classes):
+                self.groups = [types.SimpleNamespace(classes=classes)]
+
+        # 3-layer feathered fill + dashed outline
+        poly_sym = CIMPolygonSymbol([
+            CIMSolidFill(CIMRGBColor([203, 213, 225, 40])),
+            CIMSolidFill(CIMRGBColor([203, 213, 225, 25])),
+            CIMSolidFill(CIMRGBColor([203, 213, 225, 10])),
+            CIMSolidStroke(CIMRGBColor([30, 41, 59, 100]), 1.5, [CIMGeometricEffectDashes([5.0, 3.0])]),
+        ])
+        poly_style = self.exp._cim_renderer_style(types.SimpleNamespace(renderer=CIMSimpleRenderer(poly_sym)))
+        self.assertIn("3-layer fill", poly_style)
+        self.assertIn("outline=#1E293B/1.5pt dash=[5,3]", poly_style)
+
+        # 3-stroke line with dashed top stroke
+        line_sym = CIMLineSymbol([
+            CIMSolidStroke(CIMRGBColor([0, 137, 123, 100]), 2.0, [CIMGeometricEffectDashes()]),
+            CIMSolidStroke(CIMRGBColor([255, 255, 255, 100]), 4.0),
+            CIMSolidStroke(CIMRGBColor([0, 0, 0, 50]), 5.0),
+        ])
+        line_style = self.exp._cim_renderer_style(types.SimpleNamespace(renderer=CIMSimpleRenderer(line_sym)))
+        self.assertIn("stroke=#00897B/2pt dashed", line_style)
+        self.assertIn("+1 symbol layer", line_style)
+
+        # UniqueValueRenderer coded value + label vs matching value/label
+        diamond_geom = {"rings": [[[0, 5], [5, 0], [0, -5], [-5, 0], [0, 5]]]}
+        pt_sym = CIMPointSymbol([
+            CIMVectorMarker(
+                8.6,
+                CIMPolygonSymbol([CIMSolidFill(CIMRGBColor([56, 201, 181, 100]))]),
+                diamond_geom,
+            )
+        ])
+        uvr = CIMUniqueValueRenderer([
+            types.SimpleNamespace(
+                label="4-port IS/US Station",
+                values=[types.SimpleNamespace(fieldValues=["4"])],
+                symbol=pt_sym,
+            ),
+            types.SimpleNamespace(
+                label="Interstate",
+                values=[types.SimpleNamespace(fieldValues=["Interstate"])],
+                symbol=pt_sym,
+            ),
+        ])
+        uvr_style = self.exp._cim_renderer_style(types.SimpleNamespace(renderer=uvr), geom_hint="point")
+        self.assertIn('4 ("4-port IS/US St..."):diamond(4v) #38C9B5/8.6pt', uvr_style)
+        self.assertIn("Interstate:diamond(4v) #38C9B5/8.6pt", uvr_style)
+
+    def test_network_dataset_clean_reporting(self):
+        sr = types.SimpleNamespace(
+            name="NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet",
+            factoryCode=2927,
+        )
+        nd_desc = {
+            "dataType": "NetworkDataset",
+            "isBuilt": True,
+            "elevationModel": "None",
+            "spatialReference": sr,
+            "edgeSources": [{"name": "PNW_Roads", "sourceType": "EdgeFeature"}],
+            "junctionSources": [{"name": "PNW_Highway_ND_Junctions", "sourceType": "SystemJunction"}],
+            "attributes": [{"name": "Length", "usageType": "Cost", "dataType": "Double"}],
+            "travelModes": [{"name": "Driving Distance", "type": "AUTOMOBILE"}],
+        }
+        self.exp.lines = []
+        self.exp._report_network_dataset(r"P1_Network_FD\PNW_Highway_ND", (nd_desc, True))
+        out = "\n".join(self.exp.lines)
+        self.assertIn(
+            r"P1_Network_FD\PNW_Highway_ND  [NetworkDataset]  built=yes  elevation=NO_ELEVATION  travel_modes=[Driving Distance]",
+            out,
+        )
+        self.assertIn("edges=PNW_Roads | junctions=PNW_Highway_ND_Junctions | costs=[Length (Double)]", out)
+        self.assertNotIn("{", out)
+        self.assertNotIn("}", out)
+
+        # Empty travel modes -> travel_modes=NONE
+        nd_empty_tm = dict(nd_desc, isBuilt=False, travelModes=[])
+        self.exp.lines = []
+        self.exp._report_network_dataset("Empty_ND", (nd_empty_tm, True))
+        out2 = "\n".join(self.exp.lines)
+        self.assertIn("built=no  elevation=NO_ELEVATION  travel_modes=NONE", out2)
+
+    def test_small_table_preview_and_runtime_override(self):
+        mock_arcpy = types.ModuleType("arcpy")
+        sample_rows = [("P2_Base", 120, 45.2), ("P3_Exp", 210, 78.5)]
+
+        class MockCur:
+            def __init__(self, path, fields):
+                self._rows = sample_rows
+
+            def __enter__(self):
+                return iter(self._rows)
+
+            def __exit__(self, *args):
+                pass
+
+        mock_arcpy.da = types.SimpleNamespace(SearchCursor=MockCur)
+        fields = [
+            types.SimpleNamespace(name="OBJECTID", type="OID"),
+            types.SimpleNamespace(name="Scenario", type="String"),
+            types.SimpleNamespace(name="Ports", type="Integer"),
+            types.SimpleNamespace(name="Cost_M", type="Double"),
+        ]
+
+        prev_arcpy = reporter.arcpy
+        reporter.arcpy = mock_arcpy
+        try:
+            self.exp.lines = []
+            self.exp._report_table_preview("mock_tbl", "Scenario_Summary", fields, 2)
+            out = "\n".join(self.exp.lines)
+            self.assertIn("preview (2 rows):", out)
+            self.assertIn("Scenario | Ports | Cost_M", out)
+            self.assertIn("P2_Base  | 120   | 45.2", out)
+            self.assertIn("P3_Exp   | 210   | 78.5", out)
+
+            # Exceeding max rows skips preview
+            self.exp.lines = []
+            self.exp._report_table_preview("mock_tbl", "Big_Table", fields, 50)
+            self.assertEqual(self.exp.lines, [])
+
+            # Disabling via runtime parameter skips preview
+            no_prev = reporter.ArcGISProStateReporter(preview_small_tables=False)
+            no_prev._report_table_preview("mock_tbl", "Scenario_Summary", fields, 2)
+            self.assertEqual(no_prev.lines, [])
+        finally:
+            reporter.arcpy = prev_arcpy
+
+        # Verify run() forwards preview kwargs
+        captured = {}
+        orig_cls = reporter.ArcGISProStateReporter
+
+        class SpyReporter:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            def run(self):
+                return "ok"
+
+        reporter.ArcGISProStateReporter = SpyReporter
+        try:
+            reporter.run(preview_small_tables=False, max_table_preview_rows=5)
+        finally:
+            reporter.ArcGISProStateReporter = orig_cls
+        self.assertEqual(captured["preview_small_tables"], False)
+        self.assertEqual(captured["max_table_preview_rows"], 5)
+
+    def test_deterministic_layout_ordering_and_named_graphics(self):
+        def mk_el(etype, name, x=1.0, y=1.0, w=2.0, h=1.0, **extra):
+            ns = types.SimpleNamespace(
+                type=etype,
+                name=name,
+                visible=True,
+                elementPositionX=x,
+                elementPositionY=y,
+                elementWidth=w,
+                elementHeight=h,
+                getAnchor=lambda: "BOTTOM_LEFT_CORNER",
+                **extra,
+            )
+            return ns
+
+        # Intentionally scrambled order
+        el_text_bottom = mk_el("TEXT_ELEMENT", "Footnote", x=0.5, y=0.3, w=10.0, h=0.4, text="Source: DOT", isOverflowing=False)
+        el_text_top = mk_el("TEXT_ELEMENT", "Title", x=0.5, y=9.8, w=10.0, h=0.6, text="Main Title", isOverflowing=False)
+        el_frame = mk_el(
+            "MAPFRAME_ELEMENT",
+            "Plate_MapFrame",
+            x=0.3,
+            y=3.06,
+            w=10.4,
+            h=4.48,
+            map=types.SimpleNamespace(name="Map_P2", spatialReference=types.SimpleNamespace(type="Projected", factoryCode=2927)),
+            camera=types.SimpleNamespace(scale=500000.0, X=1186727.0, Y=737057.0, heading=0.0),
+            time=None,
+        )
+        el_g_generic = mk_el("GRAPHIC_ELEMENT", "Rectangle 1")
+        el_g_named_b = mk_el("GRAPHIC_ELEMENT", "Header_Accent_Bar")
+        el_g_named_a = mk_el("GRAPHIC_ELEMENT", "Card_Divider")
+
+        lyt = types.SimpleNamespace(
+            name="Plate_1",
+            pageWidth=17.0,
+            pageHeight=11.0,
+            pageUnits="INCH",
+            listElements=lambda: [el_text_bottom, el_g_named_b, el_frame, el_g_generic, el_text_top, el_g_named_a],
+        )
+        self.exp.aprx = types.SimpleNamespace(listLayouts=lambda: [lyt])
+        self.exp.lines = []
+        self.exp._report_layouts()
+        out = "\n".join(self.exp.lines)
+
+        idx_frame = out.index("frame 'Plate_MapFrame'")
+        idx_top = out.index("text 'Title'")
+        idx_bot = out.index("text 'Footnote'")
+        self.assertLess(idx_frame, idx_top)
+        self.assertLess(idx_top, idx_bot)
+        self.assertIn("center=(1186727, 737057)", out)
+        self.assertIn("other elements: GRAPHIC_ELEMENT=3 (named: Card_Divider, Header_Accent_Bar)", out)
+
+        # Generic-only graphics show count only
+        lyt_generic = types.SimpleNamespace(
+            name="Plate_2",
+            pageWidth=17.0,
+            pageHeight=11.0,
+            pageUnits="INCH",
+            listElements=lambda: [mk_el("GRAPHIC_ELEMENT", "Rectangle"), mk_el("GRAPHIC_ELEMENT", "Line 2")],
+        )
+        self.exp.aprx = types.SimpleNamespace(listLayouts=lambda: [lyt_generic])
+        self.exp.lines = []
+        self.exp._report_layouts()
+        out2 = "\n".join(self.exp.lines)
+        self.assertIn("other elements: GRAPHIC_ELEMENT=2", out2)
+        self.assertNotIn("named:", out2)
 
 
 if __name__ == "__main__":

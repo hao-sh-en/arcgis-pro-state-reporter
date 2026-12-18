@@ -134,17 +134,108 @@ class ProjectMixin:
         self.out()
         return ver_str, lic_str
 
-    # ---- active view helper -------------------------------------------------
+    # ---- active & open views helpers ----------------------------------------
+    def _view_identity(self, view):
+        """Return (vtype, name) for an open MapView, LayoutView, or other view."""
+        if view is None:
+            return ("None", "")
+        vtype = type(view).__name__
+        if vtype == "MapView":
+            return (vtype, str(self._try(self._try(view, "map"), "name") or self._try(view, "name", "?")))
+        if vtype == "LayoutView":
+            return (vtype, str(self._try(self._try(view, "layout"), "name") or self._try(view, "name", "?")))
+        return (vtype, str(self._try(view, "name") or ""))
+
+    def _is_same_view(self, view, active_view):
+        if view is None or active_view is None:
+            return False
+        if view is active_view:
+            return True
+        try:
+            arc_a = getattr(view, "_arc_object", None)
+            arc_b = getattr(active_view, "_arc_object", None)
+            if arc_a is not None and arc_b is not None and arc_a == arc_b:
+                return True
+        except Exception:
+            pass
+        try:
+            if type(view) is type(active_view) and view == active_view:
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _format_open_view_item(self, view, is_active=False):
+        vtype, vname = self._view_identity(view)
+        star = "*" if is_active else ""
+        if vtype == "MapView":
+            m = self._try(view, "map")
+            sr = self._try(m, "spatialReference")
+            cam = self._try(view, "camera")
+            scale = self._try(cam, "scale")
+            center_str, _ = self._format_camera_geometry(cam, sr=sr, include_extent=False)
+            parts = [vname]
+            if scale:
+                parts.append(f"1:{scale:,.0f}")
+            if center_str:
+                parts.append(center_str)
+            return f"MapView({', '.join(parts)}){star}"
+        if vtype == "LayoutView":
+            return f"Layout({vname}){star}"
+        return f"{vtype}({vname}){star}" if vname else f"{vtype}{star}"
+
+    def _format_open_views(self):
+        """Return formatted comma-separated list of all open MapView/LayoutView objects."""
+        active_view = self._try(self.aprx, "activeView")
+        views = None
+        if hasattr(self.aprx, "listViews"):
+            try:
+                views = list(self.aprx.listViews() or [])
+            except Exception as exc:
+                self.note("listViews", exc)
+                views = None
+
+        if views is None:
+            views = [active_view] if active_view is not None else []
+        if not views:
+            return "(none)"
+
+        active_idx = None
+        if active_view is not None:
+            for idx, v in enumerate(views):
+                if self._is_same_view(v, active_view):
+                    active_idx = idx
+                    break
+            if active_idx is None:
+                active_id = self._view_identity(active_view)
+                for idx, v in enumerate(views):
+                    if self._view_identity(v) == active_id:
+                        active_idx = idx
+                        break
+
+        return ", ".join(
+            self._format_open_view_item(v, is_active=(idx == active_idx))
+            for idx, v in enumerate(views)
+        )
+
     def _format_active_view(self):
         view = self._try(self.aprx, "activeView")
         if view is None:
             return "(none)"
         vtype = type(view).__name__
         if vtype == "MapView":
-            mname = self._try(self._try(view, "map"), "name", "?")
-            scale = self._try(self._try(view, "camera"), "scale")
+            m = self._try(view, "map")
+            mname = self._try(m, "name", "?")
+            sr = self._try(m, "spatialReference")
+            cam = self._try(view, "camera")
+            scale = self._try(cam, "scale")
             scale_str = f"  scale 1:{scale:,.0f}" if scale else ""
-            return f"MapView -> {mname}{scale_str}"
+            center_str, ext_str = self._format_camera_geometry(
+                cam, sr=sr, include_extent=self._cfg("INCLUDE_VIEW_EXTENT")
+            )
+            center_bit = f"  {center_str}" if center_str else ""
+            ext_bit = f"  {ext_str}" if ext_str else ""
+            return f"MapView -> {mname}{scale_str}{center_bit}{ext_bit}"
         if vtype == "LayoutView":
             lname = self._try(self._try(view, "layout"), "name") or self._try(view, "name", "?")
             return f"LayoutView -> {lname}"
@@ -158,6 +249,7 @@ class ProjectMixin:
         self._aprx_stale = is_stale
         stale_flag = "  [older than gdb/files - remember Ctrl+S]" if is_stale else ""
         active_view_str = self._format_active_view()
+        open_views_str = self._format_open_views()
 
         self.out("== Project ==")
         self.out(f"aprx          {aprx_path}")
@@ -167,6 +259,7 @@ class ProjectMixin:
         active_map = self._try(self.aprx, "activeMap")
         self.out(f"active map    {self._try(active_map, 'name', '(none)')}")
         self.out(f"active view   {active_view_str}")
+        self.out(f"open views    {open_views_str}")
 
         folders = []
         proj_case = os.path.normcase(os.path.normpath(self.project_dir))

@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
+### Added
+- **Open views & camera framing:** Added `open views` line in `== Project ==` listing all open `MapView` and `LayoutView` tabs (marking the active view with `*`), plus camera `center=(X, Y)` and compact `extent=(xmin, ymin, xmax, ymax)` on active `MapView` and layout `MapFrame` elements (formatted cleanly for projected vs. geographic spatial references).
+- **Layout anchor, bounding box & XML checks:** Added `anchor=<CODE>` (`BL`, `TL`, `TR`, `BR`, `CENTER`, etc.) via `getAnchor()` / CIM `anchor`, computed page bounding boxes `box=[x0..x1, y0..y1]`, and `TextElement` XML hazard flags (`[UNESCAPED-&!]` for bare `&` alongside URLs/formatting tags and `[RAW-XML?]` for literal `<LINK>` tags).
+- **Memory-layer warning:** Added `[MEMORY!]` warning on layers and tables whose data source starts with `memory\` or `in_memory\`.
+- **CIM V3 dashes & multi-layer symbols:** Detected `CIMGeometricEffectDashes` (`dash=[...]` / `dashed`) on stroke layers and noted multi-layer symbol stacks (`3-layer fill`, `+N symbol layer(s)`).
+- **UniqueValueRenderer coded values:** Formatted `UniqueValueRenderer` classes as `<value> ("<label>"):<symbol>` when the underlying field value differs from the display label.
+- **Lightweight inactive-map row counts:** Included cached `n=<total>` (and `shown=<filtered>/<total>` when a definition query is active) on local feature layers in inactive maps and hidden layers without running expensive `SearchCursor` stats.
+- **Optional small-table row preview:** Added `PREVIEW_SMALL_TABLES = True` / `MAX_TABLE_PREVIEW_ROWS = 15` (and runtime `run(preview_small_tables=..., max_table_preview_rows=...)` overrides) to print compact aligned tabular previews for small standalone GDB tables.
+- **Deterministic layout ordering & named graphics:** Sorted layout elements deterministically by type and top-to-bottom / left-to-right page position, and listed non-default named `GRAPHIC_ELEMENT` items under `other elements:`.
+
 ### Changed
+- Standardized loud diagnostic flags to `[OFF-PAGE!]` (with `BOUNDS_TOLERANCE = 0.02`), `[MISSING!]` on missing `PictureElement` files, `[BROKEN!]` on broken layers/tables, and `selected=<N>/<total>` (or `selected=<N>`) on active selections.
+- Replaced raw Python dict dumps on `[NetworkDataset]` entries with clean structured metadata (`built=yes|no`, `elevation=...`, `travel_modes=[...]` / `NONE`, `edges=... | junctions=... | costs=[...]`).
 - Updated documented direct ArcGIS Pro Python Window invocation from `_ = runpy.run_path(...)` to `runpy.run_path(..., run_name="__main__").clear()` so the expression always evaluates to `None` and never echoes the returned globals dict in interactive consoles.
+
+### Fixed
+- Fixed `_elm_bbox` anchor parsing to read `el.getAnchor()` and normalize underscored ArcPy anchor names (e.g., `TOP_LEFT_CORNER`, `BOTTOM_LEFT_CORNER`) before computing page bounding boxes and `[OFF-PAGE!]` checks.
 
 ## [0.6.1] - 2026-12-14
 

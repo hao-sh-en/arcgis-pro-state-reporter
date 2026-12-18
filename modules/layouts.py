@@ -2,8 +2,28 @@
 """Layout and print QA: geometry, bounds, typography, pictures, DPI, and text overflow."""
 
 import os
+import re
 import struct
 from urllib.parse import unquote
+
+_BARE_AMP_RE = re.compile(r"&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+_PRO_XML_TAG_RE = re.compile(
+    r"</?(?:FNT|CLR|BOL|ITA|UND|ACP|SCP|SUB|SUP|LIN|CHR|WRD|PART|LINK|dyn)\b",
+    re.IGNORECASE,
+)
+_LINK_TAG_RE = re.compile(r"</?LINK\b", re.IGNORECASE)
+_GENERIC_GRAPHIC_NAME_RE = re.compile(
+    r"^(?:rectangle|line|polygon|circle|ellipse|rounded rectangle|curve|lasso|freehand|point|graphic|group)(?:\s+\d+)?$",
+    re.IGNORECASE,
+)
+_LAYOUT_TYPE_ORDER = {
+    "MAPFRAME_ELEMENT": 0,
+    "LEGEND_ELEMENT": 1,
+    "CHART_ELEMENT": 2,
+    "PICTURE_ELEMENT": 3,
+    "TEXT_ELEMENT": 4,
+}
 
 
 class LayoutsMixin:
@@ -80,6 +100,47 @@ class LayoutsMixin:
         return None
 
     # ---- layout audit (geometry, bounds, typography, pictures, overflow) ----
+    def _elm_anchor_raw(self, el, cim=None):
+        """Read layout element anchor from getAnchor(), CIM anchor, or el.anchor."""
+        if hasattr(el, "getAnchor"):
+            try:
+                val = el.getAnchor()
+                if val:
+                    return str(val)
+            except Exception:
+                pass
+        val = self._try(cim, "anchor")
+        if val:
+            return str(val)
+        val = self._try(el, "anchor")
+        return str(val) if val else ""
+
+    @staticmethod
+    def _elm_anchor_code(raw_anchor):
+        """Convert ArcPy/CIM anchor name to a compact code (BL, TL, TR, BR, CENTER, ...)."""
+        norm = str(raw_anchor or "").lower().replace("_", "").replace(" ", "")
+        if not norm:
+            return None
+        if "center" in norm:
+            return "CENTER"
+        if "topleft" in norm or "upperleft" in norm:
+            return "TL"
+        if "topright" in norm or "upperright" in norm:
+            return "TR"
+        if "bottomleft" in norm or "lowerleft" in norm:
+            return "BL"
+        if "bottomright" in norm or "lowerright" in norm:
+            return "BR"
+        if "topmid" in norm:
+            return "TM"
+        if "bottommid" in norm:
+            return "BM"
+        if "leftmid" in norm:
+            return "LM"
+        if "rightmid" in norm:
+            return "RM"
+        return str(raw_anchor).strip()
+
     def _elm_bbox(self, el, cim=None):
         """Return (x0, y0, x1, y1) bounding box in layout page units, or None."""
         if cim is not None:
@@ -100,43 +161,79 @@ class LayoutsMixin:
             return None
 
         x, y, w, h = float(x), float(y), float(w), float(h)
-        anchor = str(self._try(cim, "anchor") or self._try(el, "anchor") or "").lower()
+        anchor = self._elm_anchor_raw(el, cim=cim).lower().replace("_", "").replace(" ", "")
         if "center" in anchor:
             return (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)
-        if "topleft" in anchor or "upper_left" in anchor:
+        if "topleft" in anchor or "upperleft" in anchor:
             return (x, y - h, x + w, y)
-        if "topright" in anchor or "upper_right" in anchor:
+        if "topright" in anchor or "upperright" in anchor:
             return (x - w, y - h, x, y)
-        if "bottomright" in anchor or "lower_right" in anchor:
+        if "bottomright" in anchor or "lowerright" in anchor:
             return (x - w, y, x, y + h)
-        if "topmid" in anchor or "top_mid" in anchor:
+        if "topmid" in anchor:
             return (x - w / 2.0, y - h, x + w / 2.0, y)
-        if "bottommid" in anchor or "bottom_mid" in anchor:
+        if "bottommid" in anchor:
             return (x - w / 2.0, y, x + w / 2.0, y + h)
-        if "leftmid" in anchor or "left_mid" in anchor:
+        if "leftmid" in anchor:
             return (x, y - h / 2.0, x + w, y + h / 2.0)
-        if "rightmid" in anchor or "right_mid" in anchor:
+        if "rightmid" in anchor:
             return (x - w, y - h / 2.0, x, y + h / 2.0)
         return (x, y, x + w, y + h)
 
-    def _is_out_of_bounds(self, el, page_w, page_h, cim=None):
+    def _is_out_of_bounds(self, el, page_w, page_h, cim=None, bbox=None):
         if not (isinstance(page_w, (int, float)) and isinstance(page_h, (int, float))):
             return False
-        bbox = self._elm_bbox(el, cim=cim)
+        if bbox is None:
+            bbox = self._elm_bbox(el, cim=cim)
         if bbox is None:
             return False
         x0, y0, x1, y1 = bbox
         eps = self._cfg("BOUNDS_TOLERANCE")
         return (x0 < -eps) or (y0 < -eps) or (x1 > page_w + eps) or (y1 > page_h + eps)
 
-    def _elm_geom(self, el):
+    def _elm_geom(self, el, cim=None, bbox=None):
         x = self._try(el, "elementPositionX")
         y = self._try(el, "elementPositionY")
         w = self._try(el, "elementWidth")
         h = self._try(el, "elementHeight")
-        if None in (x, y, w, h):
+        parts = []
+        if None not in (x, y, w, h):
+            parts.append(
+                f"pos=({self._fmt_float(x)}, {self._fmt_float(y)}) "
+                f"size={self._fmt_float(w)}x{self._fmt_float(h)}"
+            )
+        anchor_code = self._elm_anchor_code(self._elm_anchor_raw(el, cim=cim))
+        if anchor_code:
+            parts.append(f"anchor={anchor_code}")
+        if bbox is None:
+            bbox = self._elm_bbox(el, cim=cim)
+        if bbox is not None:
+            x0, y0, x1, y1 = bbox
+            parts.append(
+                f"box=[{self._fmt_float(x0)}..{self._fmt_float(x1)}, "
+                f"{self._fmt_float(y0)}..{self._fmt_float(y1)}]"
+            )
+        return " ".join(parts)
+
+    @staticmethod
+    def _text_xml_warnings(raw_text):
+        """Flag ArcGIS Pro XML text-tag hazards (unescaped '&' with URLs/tags or literal <LINK>)."""
+        if not raw_text:
             return ""
-        return f"pos=({self._fmt_float(x)}, {self._fmt_float(y)}) size={self._fmt_float(w)}x{self._fmt_float(h)}"
+        s = str(raw_text)
+        flags = []
+        if _BARE_AMP_RE.search(s) and (_URL_RE.search(s) or _PRO_XML_TAG_RE.search(s)):
+            flags.append("[UNESCAPED-&!]")
+        if _LINK_TAG_RE.search(s):
+            flags.append("[RAW-XML?]")
+        return (" " + " ".join(flags)) if flags else ""
+
+    @staticmethod
+    def _is_generic_graphic_name(name):
+        s = str(name or "").strip()
+        if not s:
+            return True
+        return bool(_GENERIC_GRAPHIC_NAME_RE.match(s))
 
     def _normalize_local_uri(self, val):
         s = str(val).strip()
@@ -184,11 +281,11 @@ class LayoutsMixin:
         return None, "(embedded)"
 
     def _picture_pixel_audit(self, raw_path, el, page_units):
-        """Return pixel size, effective DPI, and [MISSING FILE]/[DISTORTED] flags."""
+        """Return pixel size, effective DPI, and [MISSING!]/[DISTORTED] flags."""
         if not raw_path or self._is_remote(raw_path):
             return ""
-        if not os.path.isfile(raw_path):
-            return "  [MISSING FILE]"
+        if not os.path.exists(raw_path) or not os.path.isfile(raw_path):
+            return "  [MISSING!]"
 
         dims = self._read_image_pixels(raw_path)
         if dims is None:
@@ -258,34 +355,69 @@ class LayoutsMixin:
                 continue
 
             other_counts = {}
+            named_graphics = []
             surrounds = []
+            primary = []
 
             for el in all_elms:
                 etype = self._try(el, "type", "ELEMENT")
-                vis_tag = "[off] " if self._try(el, "visible", True) is False else ""
-                geom = self._elm_geom(el)
-                geom_bit = f"  {geom}" if geom else ""
-
                 ecim = None
-                if include_cim and etype in (
-                    "MAPFRAME_ELEMENT",
-                    "LEGEND_ELEMENT",
-                    "TEXT_ELEMENT",
-                    "PICTURE_ELEMENT",
-                    "CHART_ELEMENT",
-                ):
+                if include_cim and etype in _LAYOUT_TYPE_ORDER:
                     try:
                         ecim = el.getDefinition("V3")
                     except Exception:
                         ecim = None
+                bbox = self._elm_bbox(el, cim=ecim)
 
-                oob_bit = " [OUT-OF-BOUNDS]" if self._is_out_of_bounds(el, pw, ph, cim=ecim) else ""
+                if etype in _LAYOUT_TYPE_ORDER:
+                    primary.append((el, etype, ecim, bbox))
+                elif etype == "MAPSURROUND_ELEMENT":
+                    vis_tag = "[off] " if self._try(el, "visible", True) is False else ""
+                    oob_bit = " [OFF-PAGE!]" if self._is_out_of_bounds(el, pw, ph, cim=ecim, bbox=bbox) else ""
+                    surrounds.append((str(self._try(el, "name", "") or "").lower(), f"{vis_tag}{el.name}{oob_bit}"))
+                else:
+                    other_counts[etype] = other_counts.get(etype, 0) + 1
+                    if etype == "GRAPHIC_ELEMENT":
+                        gname = str(self._try(el, "name", "") or "").strip()
+                        if gname and not self._is_generic_graphic_name(gname):
+                            named_graphics.append(gname)
+
+            def _sort_key(item):
+                el, etype, _, bbox = item
+                if bbox is not None:
+                    x_left, y_top = bbox[0], bbox[3]
+                else:
+                    px = self._try(el, "elementPositionX", 0.0)
+                    py = self._try(el, "elementPositionY", 0.0)
+                    x_left = float(px) if isinstance(px, (int, float)) else 0.0
+                    y_top = float(py) if isinstance(py, (int, float)) else 0.0
+                return (
+                    _LAYOUT_TYPE_ORDER[etype],
+                    -round(y_top, 3),
+                    round(x_left, 3),
+                    str(self._try(el, "name", "") or "").lower(),
+                )
+
+            primary.sort(key=_sort_key)
+
+            for el, etype, ecim, bbox in primary:
+                vis_tag = "[off] " if self._try(el, "visible", True) is False else ""
+                geom = self._elm_geom(el, cim=ecim, bbox=bbox)
+                geom_bit = f"  {geom}" if geom else ""
+                oob_bit = " [OFF-PAGE!]" if self._is_out_of_bounds(el, pw, ph, cim=ecim, bbox=bbox) else ""
 
                 if etype == "MAPFRAME_ELEMENT":
+                    mf_map = self._try(el, "map")
+                    mf_sr = self._try(mf_map, "spatialReference")
                     cam = self._try(el, "camera")
                     scale = self._try(cam, "scale")
                     heading = self._try(cam, "heading")
                     scale_str = f"  scale 1:{scale:,.0f}" if scale else ""
+                    center_str, ext_str = self._format_camera_geometry(
+                        cam, sr=mf_sr, include_extent=self._cfg("INCLUDE_VIEW_EXTENT")
+                    )
+                    center_bit = f"  {center_str}" if center_str else ""
+                    ext_bit = f"  {ext_str}" if ext_str else ""
                     rot_str = (
                         f"  rot={self._fmt_float(heading)}deg"
                         if heading and abs(heading) > 0.01
@@ -308,8 +440,8 @@ class LayoutsMixin:
                             f" .. {self._fmt_dt(self._try(t, 'currentTimeEnd'))}"
                         )
                     self.out(
-                        f"    {vis_tag}frame '{el.name}' -> map '{self._try(self._try(el, 'map'), 'name', '(none)')}'"
-                        f"{scale_str}{rot_str}{geom_bit}{ext_ind_str}{tinfo}{oob_bit}"
+                        f"    {vis_tag}frame '{el.name}' -> map '{self._try(mf_map, 'name', '(none)')}'"
+                        f"{scale_str}{center_bit}{ext_bit}{rot_str}{geom_bit}{ext_ind_str}{tinfo}{oob_bit}"
                     )
 
                 elif etype == "LEGEND_ELEMENT":
@@ -333,9 +465,10 @@ class LayoutsMixin:
                     font_str = self._format_text_style(raw_text=raw_txt, cim_text_sym=cim_tsym)
                     font_bit = f"  font={font_str}" if font_str else ""
                     ovf_bit = " [OVERFLOW!]" if self._is_text_overflowing(el, cim=ecim) else ""
+                    xml_bit = self._text_xml_warnings(raw_txt)
                     snippet = self._clean_snippet(raw_txt, max_text_snippet, strip_fmt_tags=True)
                     self.out(
-                        f"    {vis_tag}text '{el.name}'{geom_bit}{font_bit}{oob_bit}{ovf_bit}: \"{snippet}\""
+                        f"    {vis_tag}text '{el.name}'{geom_bit}{font_bit}{oob_bit}{ovf_bit}{xml_bit}: \"{snippet}\""
                     )
 
                 elif etype == "PICTURE_ELEMENT":
@@ -350,15 +483,24 @@ class LayoutsMixin:
                     cbit = f" -> '{cname}'" if cname else ""
                     self.out(f"    {vis_tag}chart '{el.name}'{cbit}{geom_bit}{oob_bit}")
 
-                elif etype == "MAPSURROUND_ELEMENT":
-                    surrounds.append(f"{vis_tag}{el.name}{oob_bit}")
-                else:
-                    other_counts[etype] = other_counts.get(etype, 0) + 1
-
             if surrounds:
-                self.out(f"    surrounds: {', '.join(surrounds)}")
+                surrounds.sort(key=lambda pair: pair[0])
+                self.out(f"    surrounds: {', '.join(lbl for _, lbl in surrounds)}")
             if other_counts:
-                summary = ", ".join(f"{k}={v}" for k, v in sorted(other_counts.items()))
-                self.out(f"    other elements: {summary}")
+                max_named = self._cfg("MAX_NAMED_GRAPHICS_SHOWN")
+                parts = []
+                for k, v in sorted(other_counts.items()):
+                    if k == "GRAPHIC_ELEMENT" and named_graphics:
+                        uniq_named = sorted(dict.fromkeys(named_graphics), key=str.lower)
+                        if max_named and len(uniq_named) > max_named:
+                            shown_names = uniq_named[:max_named]
+                            extra_n = len(uniq_named) - max_named
+                            names_str = ", ".join(shown_names) + f", ... (+{extra_n} more)"
+                        else:
+                            names_str = ", ".join(uniq_named)
+                        parts.append(f"{k}={v} (named: {names_str})")
+                    else:
+                        parts.append(f"{k}={v}")
+                self.out(f"    other elements: {', '.join(parts)}")
         self.out()
         return len(layouts)

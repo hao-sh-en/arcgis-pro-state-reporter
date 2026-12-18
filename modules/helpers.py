@@ -48,6 +48,32 @@ class HelpersMixin:
             return False
 
     @staticmethod
+    def _is_memory_source(path):
+        if not path:
+            return False
+        s = str(path).strip().lower().replace("/", "\\")
+        return s in ("memory", "in_memory") or s.startswith(("memory\\", "in_memory\\"))
+
+    @staticmethod
+    def _item_get(item, *keys, default=None):
+        """Read the first non-None key/attribute from a dict or object."""
+        if item is None:
+            return default
+        if isinstance(item, dict):
+            for k in keys:
+                if k in item and item[k] is not None:
+                    return item[k]
+            return default
+        for k in keys:
+            try:
+                v = getattr(item, k)
+                if v is not None:
+                    return v
+            except Exception:
+                pass
+        return default
+
+    @staticmethod
     def _is_remote(path):
         if not path:
             return False
@@ -109,6 +135,91 @@ class HelpersMixin:
             return f"{round(f, 2):g}"
         except (TypeError, ValueError):
             return str(val)
+
+    @classmethod
+    def _is_geographic_sr(cls, sr=None, coords=()):
+        """Return True if spatialReference (or coordinate values) represent geographic degrees."""
+        if sr is not None:
+            stype = str(cls._try(sr, "type", "") or "").lower()
+            if "geographic" in stype:
+                return True
+            if "projected" in stype:
+                return False
+            wkid = cls._try(sr, "factoryCode", 0)
+            if wkid in (4326, 4269, 4267, 4152):
+                return True
+            lunit = cls._try(sr, "linearUnitName", "")
+            aunit = cls._try(sr, "angularUnitName", "")
+            if aunit and not lunit:
+                return True
+            if lunit:
+                return False
+        nums = []
+        for c in coords or ():
+            try:
+                nums.append(float(c))
+            except (TypeError, ValueError):
+                pass
+        if nums and all(abs(v) <= 180.0 for v in nums):
+            if any(abs(v - round(v)) > 1e-4 for v in nums):
+                return True
+        return False
+
+    @staticmethod
+    def _fmt_coord(val, is_geo=False):
+        """Format a map coordinate cleanly (5 decimals for degrees, integer/1-dec for projected)."""
+        try:
+            f = float(val)
+            if math.isnan(f) or math.isinf(f):
+                return str(f)
+            if is_geo:
+                return f"{f:.5f}"
+            if abs(f) >= 1000.0 or abs(f - round(f)) < 0.05:
+                return str(int(round(f)))
+            return f"{round(f, 1):g}"
+        except (TypeError, ValueError):
+            return str(val)
+
+    def _format_camera_geometry(self, cam, sr=None, include_extent=True):
+        """Return (center_str, extent_str) from an ArcPy Camera object."""
+        if cam is None:
+            return "", ""
+        cx = self._try(cam, "X")
+        cy = self._try(cam, "Y")
+        ext = None
+        if hasattr(cam, "getExtent"):
+            try:
+                ext = cam.getExtent()
+            except Exception:
+                ext = None
+
+        xmin = self._try(ext, "XMin") if ext is not None else None
+        ymin = self._try(ext, "YMin") if ext is not None else None
+        xmax = self._try(ext, "XMax") if ext is not None else None
+        ymax = self._try(ext, "YMax") if ext is not None else None
+        has_ext = all(isinstance(v, (int, float)) for v in (xmin, ymin, xmax, ymax))
+
+        if (not isinstance(cx, (int, float)) or not isinstance(cy, (int, float))) and has_ext:
+            cx = (float(xmin) + float(xmax)) / 2.0
+            cy = (float(ymin) + float(ymax)) / 2.0
+
+        if sr is None and ext is not None:
+            sr = self._try(ext, "spatialReference")
+
+        sample_coords = [v for v in (cx, cy, xmin, ymin, xmax, ymax) if isinstance(v, (int, float))]
+        is_geo = self._is_geographic_sr(sr, coords=sample_coords)
+
+        center_str = ""
+        if isinstance(cx, (int, float)) and isinstance(cy, (int, float)):
+            center_str = f"center=({self._fmt_coord(cx, is_geo)}, {self._fmt_coord(cy, is_geo)})"
+
+        extent_str = ""
+        if include_extent and has_ext:
+            extent_str = (
+                f"extent=({self._fmt_coord(xmin, is_geo)}, {self._fmt_coord(ymin, is_geo)}, "
+                f"{self._fmt_coord(xmax, is_geo)}, {self._fmt_coord(ymax, is_geo)})"
+            )
+        return center_str, extent_str
 
     @staticmethod
     def _fmt_float(val):

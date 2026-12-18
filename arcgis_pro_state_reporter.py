@@ -24,7 +24,7 @@ import re
 import sys
 import time
 
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 
 _ARCPY_IMPORT_ERROR = None
 try:
@@ -54,8 +54,14 @@ MAX_BREAKS_SHOWN = 8            # Max class-break upper bounds shown per rendere
 MAX_TEXT_SNIPPET = 180          # Max characters shown per layout text element
 MAX_LABEL_EXPR_LEN = 140        # Max characters shown per layer label expression
 STALE_APRX_SECONDS = 60         # Flag .aprx if gdb/project files are newer by > this many seconds
-BOUNDS_TOLERANCE = 0.01         # Page-unit tolerance before flagging [OUT-OF-BOUNDS]
+BOUNDS_TOLERANCE = 0.02         # Page-unit tolerance before flagging [OFF-PAGE!]
 ASPECT_TOLERANCE = 0.02         # 2% aspect-ratio divergence triggers [DISTORTED] on pictures
+INCLUDE_VIEW_EXTENT = True      # Include compact camera extent=(xmin, ymin, xmax, ymax) on views/frames
+PREVIEW_SMALL_TABLES = True     # Print compact row previews for small standalone GDB tables
+MAX_TABLE_PREVIEW_ROWS = 15     # Max rows for standalone GDB table preview
+MAX_TABLE_PREVIEW_COLS = 12     # Max user columns shown in table preview
+MAX_TABLE_PREVIEW_CELL_LEN = 32 # Max characters per preview cell
+MAX_NAMED_GRAPHICS_SHOWN = 12   # Max non-default named GRAPHIC_ELEMENT items shown per layout
 DEDUPLICATE_SCHEMAS = True      # Deduplicate identical/superset GDB field lists
 SCHEMA_DEDUP_MIN_FIELDS = 4     # Min fields required to deduplicate exact matches
 SCHEMA_SUPERSET_MIN_BASE = 8    # Min base fields required for "+N added" delta view
@@ -234,6 +240,8 @@ class ArcGISProStateReporter(
         skip_stat_prefixes=None,
         skip_stat_suffixes=None,
         skip_text_stat_suffixes=None,
+        preview_small_tables=None,
+        max_table_preview_rows=None,
     ):
         self.lines = []
         self.notes = []
@@ -246,6 +254,8 @@ class ArcGISProStateReporter(
         self._skip_stat_prefixes = self._normalize_str_tuple(skip_stat_prefixes)
         self._skip_stat_suffixes = self._normalize_str_tuple(skip_stat_suffixes)
         self._skip_text_stat_suffixes = self._normalize_str_tuple(skip_text_stat_suffixes)
+        self._preview_small_tables = preview_small_tables
+        self._max_table_preview_rows = max_table_preview_rows
 
     # ---- orchestrator -------------------------------------------------------
     def run(self):
@@ -313,12 +323,20 @@ class ArcGISProStateReporter(
 ArcGISProStateExporter = ArcGISProStateReporter  # Backwards-compatible alias
 
 
-def run(skip_stat_prefixes=None, skip_stat_suffixes=None, skip_text_stat_suffixes=None):
+def run(
+    skip_stat_prefixes=None,
+    skip_stat_suffixes=None,
+    skip_text_stat_suffixes=None,
+    preview_small_tables=None,
+    max_table_preview_rows=None,
+):
     """Run the state reporter against the currently open ArcGIS Pro project."""
     return ArcGISProStateReporter(
         skip_stat_prefixes=skip_stat_prefixes,
         skip_stat_suffixes=skip_stat_suffixes,
         skip_text_stat_suffixes=skip_text_stat_suffixes,
+        preview_small_tables=preview_small_tables,
+        max_table_preview_rows=max_table_preview_rows,
     ).run()
 
 

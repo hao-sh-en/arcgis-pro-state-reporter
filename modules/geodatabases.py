@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Geodatabase discovery, dataset inspection, NetworkDatasets, and schema deduplication."""
 
+import datetime as dt
 import os
 
 
@@ -125,47 +126,9 @@ class GeodatabasesMixin:
 
         dtype = self._desc_get(desc_pair, "dataType", "?")
 
-        # NetworkDataset has no row count — report network metadata cleanly
+        # NetworkDataset has no row count — report clean structured network metadata
         if dtype == "NetworkDataset":
-            ntype = self._desc_get(desc_pair, "networkType")
-            built = self._desc_get(desc_pair, "isBuilt")
-            meta = []
-            if ntype:
-                meta.append(str(ntype))
-            if built is not None:
-                meta.append("built" if built else "unbuilt")
-            meta_str = f"  ({', '.join(meta)})" if meta else ""
-            self.out(f"  {rel_name}  [NetworkDataset]{meta_str}")
-
-            sr = self._desc_get(desc_pair, "spatialReference")
-            if sr is not None:
-                self.out(f"      sr: {self._try(sr, 'name', '?')} (WKID {self._try(sr, 'factoryCode', 0)})")
-
-            edges = [self._try(e, "name", str(e)) for e in (self._desc_get(desc_pair, "edgeSources") or [])]
-            juncs = [self._try(j, "name", str(j)) for j in (self._desc_get(desc_pair, "junctionSources") or [])]
-            turns = [self._try(t, "name", str(t)) for t in (self._desc_get(desc_pair, "turnSources") or [])]
-            src_bits = []
-            if edges:
-                src_bits.append("edges=" + ",".join(edges))
-            if juncs:
-                src_bits.append("junctions=" + ",".join(juncs))
-            if turns:
-                src_bits.append("turns=" + ",".join(turns))
-            if src_bits:
-                self.out("      sources: " + " | ".join(src_bits))
-
-            attrs = [
-                f"{self._try(a, 'name', '?')}({self._try(a, 'usageType', '')})"
-                if self._try(a, "usageType")
-                else str(self._try(a, "name", a))
-                for a in (self._desc_get(desc_pair, "attributes") or [])
-            ]
-            if attrs:
-                self.out("      attributes: " + ", ".join(attrs[:12]))
-
-            tmodes = [self._try(tm, "name", str(tm)) for tm in (self._desc_get(desc_pair, "travelModes") or [])]
-            if tmodes:
-                self.out("      travel_modes: " + ", ".join(tmodes))
+            self._report_network_dataset(rel_name, desc_pair)
             return
 
         try:
@@ -224,6 +187,173 @@ class GeodatabasesMixin:
         ]
         if idx:
             self.out("      indexes: " + ", ".join(idx))
+
+        if dtype == "Table":
+            self._report_table_preview(path, rel_name, self._desc_get(desc_pair, "fields"), count)
+
+    @staticmethod
+    def _normalize_elevation_model(val):
+        if val is None:
+            return None
+        s = str(val).strip()
+        if not s:
+            return None
+        low = s.lower().replace("_", "").replace(" ", "")
+        if low in ("none", "noelevation"):
+            return "NO_ELEVATION"
+        if low == "elevationfields":
+            return "ELEVATION_FIELDS"
+        if low == "zcoordinates":
+            return "Z_COORDINATES"
+        return s
+
+    def _report_network_dataset(self, rel_name, desc_pair):
+        """Format NetworkDataset metadata cleanly without dumping raw Python dicts."""
+        built = self._desc_get(desc_pair, "isBuilt")
+        if built is None:
+            bstatus = self._desc_get(desc_pair, "buildStatus")
+            if isinstance(bstatus, bool):
+                built = bstatus
+            elif bstatus is not None:
+                low = str(bstatus).strip().lower()
+                if low:
+                    built = ("unbuilt" not in low) and (low not in ("false", "0", "no", "notbuilt"))
+
+        elev = self._normalize_elevation_model(self._desc_get(desc_pair, "elevationModel"))
+
+        raw_tm = self._desc_get(desc_pair, "travelModes")
+        tmode_names = []
+        if isinstance(raw_tm, dict):
+            tmode_names = [str(k) for k in raw_tm.keys()]
+        elif raw_tm:
+            for tm in raw_tm:
+                nm = self._item_get(tm, "name", "Name", "travelModeName", default=None)
+                tmode_names.append(str(nm) if nm is not None else str(tm))
+
+        head_bits = [f"  {rel_name}  [NetworkDataset]"]
+        if built is not None:
+            head_bits.append(f"built={'yes' if built else 'no'}")
+        if elev is not None:
+            head_bits.append(f"elevation={elev}")
+        if tmode_names:
+            head_bits.append(f"travel_modes=[{', '.join(tmode_names)}]")
+        else:
+            head_bits.append("travel_modes=NONE")
+        self.out("  ".join(head_bits))
+
+        sr = self._desc_get(desc_pair, "spatialReference")
+        if sr is not None:
+            self.out(f"      sr: {self._try(sr, 'name', '?')} (WKID {self._try(sr, 'factoryCode', 0)})")
+
+        edges = [
+            str(self._item_get(e, "name", "Name", "sourceName", default=e))
+            for e in (self._desc_get(desc_pair, "edgeSources") or [])
+        ]
+        juncs = [
+            str(self._item_get(j, "name", "Name", "sourceName", default=j))
+            for j in (self._desc_get(desc_pair, "junctionSources") or [])
+        ]
+        turns = [
+            str(self._item_get(t, "name", "Name", "sourceName", default=t))
+            for t in (self._desc_get(desc_pair, "turnSources") or [])
+        ]
+
+        costs = []
+        restrictions = []
+        other_attrs = []
+        for a in (self._desc_get(desc_pair, "attributes") or []):
+            aname = str(self._item_get(a, "name", "Name", default="?"))
+            usage = str(self._item_get(a, "usageType", "UsageType", default="") or "")
+            adtype = str(self._item_get(a, "dataType", "DataType", "units", default="") or "")
+            ulow = usage.lower()
+            if "cost" in ulow:
+                costs.append(f"{aname} ({adtype})" if adtype else aname)
+            elif "restriction" in ulow:
+                restrictions.append(aname)
+            else:
+                other_attrs.append(f"{aname} ({usage})" if usage else aname)
+
+        summary_bits = []
+        if edges:
+            summary_bits.append("edges=" + ", ".join(edges))
+        if juncs:
+            summary_bits.append("junctions=" + ", ".join(juncs))
+        if turns:
+            summary_bits.append("turns=" + ", ".join(turns))
+        if costs:
+            summary_bits.append("costs=[" + ", ".join(costs[:8]) + "]")
+        if restrictions:
+            summary_bits.append("restrictions=[" + ", ".join(restrictions[:8]) + "]")
+        if other_attrs:
+            summary_bits.append("attrs=[" + ", ".join(other_attrs[:8]) + "]")
+        if summary_bits:
+            self.out("      " + " | ".join(summary_bits))
+
+    def _format_preview_cell(self, val, max_len):
+        if val is None:
+            return ""
+        if isinstance(val, bool):
+            return "True" if val else "False"
+        if isinstance(val, (int, float)):
+            return self._fmt_stat_val(val)
+        if isinstance(val, dt.datetime):
+            return self._fmt_dt(val)
+        return self._clean_snippet(val, max_len)
+
+    def _report_table_preview(self, path, rel_name, raw_fields, count):
+        """Print a compact tabular preview for small standalone GDB tables."""
+        preview_on = (
+            self._preview_small_tables
+            if self._preview_small_tables is not None
+            else self._cfg("PREVIEW_SMALL_TABLES")
+        )
+        max_rows = (
+            self._max_table_preview_rows
+            if self._max_table_preview_rows is not None
+            else self._cfg("MAX_TABLE_PREVIEW_ROWS")
+        )
+        if not preview_on or not max_rows or count is None or count <= 0 or count > max_rows:
+            return
+
+        fields = self._user_fields(raw_fields)
+        if not fields:
+            return
+
+        max_cols = self._cfg("MAX_TABLE_PREVIEW_COLS")
+        extra_cols = 0
+        if max_cols and len(fields) > max_cols:
+            extra_cols = len(fields) - max_cols
+            fields = fields[:max_cols]
+
+        col_names = [f.name for f in fields]
+        max_cell_len = self._cfg("MAX_TABLE_PREVIEW_CELL_LEN")
+        rows = []
+        try:
+            with self._arcpy().da.SearchCursor(path, col_names) as cur:
+                for row in cur:
+                    rows.append([self._format_preview_cell(v, max_cell_len) for v in row])
+                    if len(rows) >= max_rows:
+                        break
+        except Exception as exc:
+            self.note(f"preview {rel_name}", exc)
+            return
+
+        if not rows:
+            return
+
+        widths = [len(c) for c in col_names]
+        for r in rows:
+            for i, cell in enumerate(r):
+                if len(cell) > widths[i]:
+                    widths[i] = len(cell)
+
+        col_note = f", +{extra_cols} more cols" if extra_cols else ""
+        self.out(f"      preview ({len(rows)} row{'s' if len(rows) != 1 else ''}{col_note}):")
+        header_line = " | ".join(col_names[i].ljust(widths[i]) for i in range(len(col_names))).rstrip()
+        self.out("        " + header_line)
+        for r in rows:
+            row_line = " | ".join(r[i].ljust(widths[i]) for i in range(len(col_names))).rstrip()
+            self.out("        " + row_line)
 
     def report_gdbs(self):
         gdbs = self.list_gdbs()

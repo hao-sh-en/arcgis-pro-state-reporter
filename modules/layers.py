@@ -264,14 +264,14 @@ class LayersMixin:
         name = str(self._try(lyr, "longName", self._try(lyr, "name", "?")) or "?")
         is_child_sublayer = "\\" in name
         is_na_child = any(name.startswith(p) for p in na_prefixes)
-        broken = " [BROKEN]" if self._try(lyr, "isBroken") else ""
-        head = f"  [{vis}] {name} ({kind}){broken}"
-
+        broken = " [BROKEN!]" if self._try(lyr, "isBroken") else ""
         details = []
         src = None
         if self._supports(lyr, "DATASOURCE"):
             src = self._try(lyr, "dataSource")
             details.append("src=" + self.short(src or "?"))
+        mem_tag = " [MEMORY!]" if self._is_memory_source(src) else ""
+        head = f"  [{vis}] {name} ({kind}){broken}{mem_tag}"
 
         is_remote = self._is_remote(src)
         is_tiled_web = self._is_tiled_or_map_service(src)
@@ -307,9 +307,9 @@ class LayersMixin:
         sel_n = self._selection_count(lyr) if kind == "feature" and not broken else 0
         if sel_n:
             if src_total is not None:
-                details.append(f"sel={self._fmt_num(sel_n)}/{self._fmt_num(src_total)}")
+                details.append(f"selected={self._fmt_num(sel_n)}/{self._fmt_num(src_total)}")
             else:
-                details.append(f"sel={self._fmt_num(sel_n)}")
+                details.append(f"selected={self._fmt_num(sel_n)}")
 
         dq = self._try(lyr, "definitionQuery") if self._supports(lyr, "DEFINITIONQUERY") else None
         shown_n = None
@@ -318,9 +318,30 @@ class LayersMixin:
             if is_local_data and kind == "feature" and sel_n == 0:
                 try:
                     shown_n = int(arcpy_mod.management.GetCount(lyr)[0])
-                    details.append(f"shown={self._fmt_num(shown_n)}")
+                    if src_total is not None:
+                        details.append(f"shown={self._fmt_num(shown_n)}/{self._fmt_num(src_total)}")
+                    else:
+                        details.append(f"shown={self._fmt_num(shown_n)}")
                 except Exception:
                     pass
+
+        will_run_stats = (
+            include_stats
+            and self._cfg("INCLUDE_LAYER_STATS")
+            and is_local_data
+            and kind == "feature"
+            and not is_na_child
+            and (is_visible or sel_n > 0)
+        )
+        if (
+            is_local_data
+            and kind == "feature"
+            and src_total is not None
+            and shown_n is None
+            and sel_n == 0
+            and not will_run_stats
+        ):
+            details.append(f"n={self._fmt_num(src_total)}")
 
         joins = self._find_joins(lyr) if (kind == "feature" and not broken) else []
         if joins:
@@ -355,7 +376,7 @@ class LayersMixin:
         if cim is not None:
             for attr, label in (("blendingMode", "blend"), ("featureBlendingMode", "feat_blend")):
                 val = getattr(cim, attr, None)
-                if val not in (None, "None", "Normal", "Alpha"):
+                if val not in (None, "", "None", "Normal", "Alpha"):
                     details.append(f"{label}={val}")
 
         # Maplex obstacle weight (even when layer's own labels are OFF!)
@@ -406,14 +427,7 @@ class LayersMixin:
                 self.note(f"ListFields remote {name}", exc)
 
         # Single-pass numeric + categorical stats on visible/selected local feature layers
-        if (
-            include_stats
-            and self._cfg("INCLUDE_LAYER_STATS")
-            and is_local_data
-            and kind == "feature"
-            and not is_na_child
-            and (is_visible or sel_n > 0)
-        ):
+        if will_run_stats:
             full_bound = shown_n if shown_n is not None else src_total
             lines.extend(self._stats_lines(lyr, src, full_bound, dq, sel_n, bool(joins)))
 
@@ -421,9 +435,10 @@ class LayersMixin:
 
     def _table_lines(self, tbl, include_stats=True):
         arcpy_mod = self._arcpy()
-        broken = " [BROKEN]" if self._try(tbl, "isBroken") else ""
+        broken = " [BROKEN!]" if self._try(tbl, "isBroken") else ""
         src = self._try(tbl, "dataSource")
-        head = f"  [tbl] {tbl.name}{broken}"
+        mem_tag = " [MEMORY!]" if self._is_memory_source(src) else ""
+        head = f"  [tbl] {tbl.name}{broken}{mem_tag}"
         details = [f"src={self.short(src or '?')}"]
 
         is_local = bool(src) and not self._is_remote(src) and not broken
@@ -437,9 +452,9 @@ class LayersMixin:
         sel_n = self._selection_count(tbl) if not broken else 0
         if sel_n:
             if src_total is not None:
-                details.append(f"sel={self._fmt_num(sel_n)}/{self._fmt_num(src_total)}")
+                details.append(f"selected={self._fmt_num(sel_n)}/{self._fmt_num(src_total)}")
             else:
-                details.append(f"sel={self._fmt_num(sel_n)}")
+                details.append(f"selected={self._fmt_num(sel_n)}")
 
         dq = self._try(tbl, "definitionQuery")
         if dq:
@@ -450,7 +465,10 @@ class LayersMixin:
             if dq and not sel_n:
                 try:
                     shown_n = int(arcpy_mod.management.GetCount(tbl)[0])
-                    details.append(f"shown={self._fmt_num(shown_n)}")
+                    if src_total is not None:
+                        details.append(f"shown={self._fmt_num(shown_n)}/{self._fmt_num(src_total)}")
+                    else:
+                        details.append(f"shown={self._fmt_num(shown_n)}")
                 except Exception as exc:
                     self.note(f"GetCount tbl {tbl.name}", exc)
             elif src_total is not None:

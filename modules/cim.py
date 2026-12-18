@@ -201,15 +201,34 @@ class CIMMixin:
 
         return f"poly({n}v)"
 
+    def _extract_dash_effect(self, obj):
+        """Detect CIMGeometricEffectDashes on a symbol or stroke layer."""
+        if obj is None:
+            return None
+        effects = getattr(obj, "effects", None) or []
+        for eff in effects:
+            ename = type(eff).__name__
+            if "Dashes" in ename:
+                tmpl = getattr(eff, "dashTemplate", None)
+                if tmpl:
+                    vals = [self._fmt_float(v) for v in list(tmpl)[:6]]
+                    return f"dash=[{','.join(vals)}]"
+                return "dashed"
+        return None
+
     def _cim_symbol_parts(self, sym_obj, depth=0):
         """Inspect a CIM symbol separating geom kind, fill, outline/strokes, size, and marker shape."""
         info = {
             "kind": "unknown",   # polygon | point | line | unknown
             "fill": None,        # "#RRGGBB[@XX%]" | "none" | "hatch(...)" | "gradient" | None
-            "outline": None,     # "#RRGGBB[@XX%]/Wpt" | None
+            "outline": None,     # "#RRGGBB[@XX%]/Wpt[ dash=...]" | None
             "size": None,        # float pt (for point markers)
             "shape": None,       # "circle" | "square(4v)" | "diamond(4v)" | "poly(5v)" | ...
-            "strokes": [],       # list of "#RRGGBB[@XX%]/Wpt" (top-to-bottom for lines)
+            "strokes": [],       # list of "#RRGGBB[@XX%]/Wpt[ dash=...]" (top-to-bottom for lines)
+            "fill_count": 0,     # count of enabled visible fill layers
+            "stroke_count": 0,   # count of enabled visible stroke layers
+            "marker_count": 0,   # count of enabled marker layers
+            "layer_count": 0,    # total enabled symbol layers
         }
         if sym_obj is None or depth > 3:
             return info
@@ -227,6 +246,7 @@ class CIMMixin:
             info["kind"] = "line"
 
         layers = getattr(sym_obj, "symbolLayers", None) or []
+        sym_dash = self._extract_dash_effect(sym_obj)
 
         top_size = getattr(sym_obj, "size", None)
         if isinstance(top_size, (int, float)) and top_size > 0:
@@ -236,39 +256,51 @@ class CIMMixin:
         found_strokes = []
         saw_marker = False
         saw_fill_layer = False
+        fill_count = 0
+        marker_count = 0
+        enabled_layers = 0
 
         for sl in layers:
             if getattr(sl, "enable", True) is False:
                 continue
+            enabled_layers += 1
             sl_name = type(sl).__name__
 
             if "SolidFill" in sl_name:
                 saw_fill_layer = True
                 c = self._cim_color_hex(getattr(sl, "color", None))
-                if c and c != "none" and found_fill is None:
-                    found_fill = c
+                if c and c != "none":
+                    fill_count += 1
+                    if found_fill is None:
+                        found_fill = c
             elif "HatchFill" in sl_name:
                 saw_fill_layer = True
+                fill_count += 1
                 sub = self._cim_symbol_parts(getattr(sl, "lineSymbol", None), depth + 1)
                 if found_fill is None:
                     found_fill = f"hatch({sub['strokes'][0]})" if sub["strokes"] else "hatch"
             elif "GradientFill" in sl_name:
                 saw_fill_layer = True
+                fill_count += 1
                 if found_fill is None:
                     found_fill = "gradient"
             elif "PictureFill" in sl_name:
                 saw_fill_layer = True
+                fill_count += 1
                 if found_fill is None:
                     found_fill = "picture"
             elif "SolidStroke" in sl_name:
                 c = self._cim_color_hex(getattr(sl, "color", None))
                 w = getattr(sl, "width", None)
+                dash = self._extract_dash_effect(sl) or sym_dash
+                dash_bit = f" {dash}" if dash else ""
                 if c and c != "none" and isinstance(w, (int, float)) and w > 0:
-                    found_strokes.append(f"{c}/{self._fmt_float(w)}pt")
+                    found_strokes.append(f"{c}/{self._fmt_float(w)}pt{dash_bit}")
                 elif c and c != "none" and w is None:
-                    found_strokes.append(c)
+                    found_strokes.append(f"{c}{dash_bit}")
             elif "Marker" in sl_name:
                 saw_marker = True
+                marker_count += 1
                 ms = getattr(sl, "size", None)
                 if isinstance(ms, (int, float)) and ms > 0 and info["size"] is None:
                     info["size"] = float(ms)
@@ -306,6 +338,10 @@ class CIMMixin:
                 info["kind"] = "line"
 
         info["strokes"] = found_strokes
+        info["fill_count"] = fill_count
+        info["stroke_count"] = len(found_strokes)
+        info["marker_count"] = marker_count
+        info["layer_count"] = enabled_layers
         if info["kind"] == "polygon":
             info["fill"] = found_fill if found_fill is not None else "none"
             info["outline"] = found_strokes[0] if found_strokes else None
@@ -323,13 +359,22 @@ class CIMMixin:
         if kind == "unknown" and geom_hint:
             kind = geom_hint
 
+        fill_count = info.get("fill_count", 0)
+        stroke_count = info.get("stroke_count", len(info.get("strokes") or []))
+        marker_count = info.get("marker_count", 0)
+
         if kind == "polygon":
             fill = info["fill"] or "none"
             bits = [f"fill={fill}"]
+            if fill_count > 1:
+                bits.append(f"{fill_count}-layer fill")
             if info["outline"]:
                 bits.append(f"outline={info['outline']}")
             elif fill != "none":
                 bits.append("outline=none")
+            extra_layers = max(0, stroke_count - 1) + marker_count
+            if extra_layers > 0:
+                bits.append(f"+{extra_layers} symbol layer{'s' if extra_layers > 1 else ''}")
             return ", ".join(bits)
 
         if kind == "point":
@@ -341,6 +386,9 @@ class CIMMixin:
             bits.append(f"fill={info['fill'] or 'none'}")
             if info["outline"]:
                 bits.append(f"outline={info['outline']}")
+            if marker_count > 1:
+                extra = marker_count - 1
+                bits.append(f"+{extra} symbol layer{'s' if extra > 1 else ''}")
             return ", ".join(bits)
 
         if kind == "line":
@@ -348,8 +396,13 @@ class CIMMixin:
             if not strokes:
                 return None
             if len(strokes) == 1:
-                return f"stroke={strokes[0]}"
-            return f"stroke={strokes[0]}, casing={strokes[1]}"
+                bits = [f"stroke={strokes[0]}"]
+            else:
+                bits = [f"stroke={strokes[0]}", f"casing={strokes[1]}"]
+            extra_layers = max(0, len(strokes) - 2) + marker_count
+            if extra_layers > 0:
+                bits.append(f"+{extra_layers} symbol layer{'s' if extra_layers > 1 else ''}")
+            return ", ".join(bits)
 
         bits = []
         if info["fill"]:
@@ -448,26 +501,36 @@ class CIMMixin:
             entries = []
             for grp in getattr(rend, "groups", None) or []:
                 for cls in getattr(grp, "classes", None) or []:
-                    lbl = str(getattr(cls, "label", "") or "")
+                    lbl = str(getattr(cls, "label", "") or "").strip()
+                    val_str = self._uvr_class_value(cls)
                     p = self._cim_symbol_parts(getattr(cls, "symbol", None))
                     if geom_hint == "polygon" and p["kind"] == "line":
                         p["kind"] = "polygon"
                         p["fill"] = "none"
-                    entries.append((lbl, p))
+                    entries.append((val_str, lbl, p))
             if not entries:
                 return None
 
-            kind = geom_hint or next((p["kind"] for _, p in entries if p["kind"] != "unknown"), "unknown")
+            kind = geom_hint or next((p["kind"] for _, _, p in entries if p["kind"] != "unknown"), "unknown")
             if len(entries) <= 6:
                 rendered = []
                 outlines = []
-                for lbl, p in entries:
-                    tag = self._clean_snippet(lbl, 18)
+                for val_str, lbl, p in entries:
+                    if val_str and lbl and val_str != lbl:
+                        tag = f'{self._clean_snippet(val_str, 18)} ("{self._clean_snippet(lbl, 18)}")'
+                    elif val_str:
+                        tag = self._clean_snippet(val_str, 18)
+                    else:
+                        tag = self._clean_snippet(lbl, 18)
+
                     if kind == "line":
                         if p["strokes"]:
                             s = p["strokes"][0]
                             if len(p["strokes"]) > 1:
                                 s += f"+casing({p['strokes'][1]})"
+                            extra = max(0, len(p["strokes"]) - 2) + p.get("marker_count", 0)
+                            if extra > 0:
+                                s += f"+{extra}L"
                         else:
                             s = "none"
                     elif kind == "point":
@@ -478,6 +541,8 @@ class CIMMixin:
                             outlines.append(p["outline"])
                     else:
                         s = p["fill"] or "none"
+                        if p.get("fill_count", 0) > 1:
+                            s += f" ({p['fill_count']}-layer fill)"
                         if p["outline"]:
                             outlines.append(p["outline"])
                     rendered.append(f"{tag}:{s}" if tag else s)
@@ -489,12 +554,28 @@ class CIMMixin:
                         out_suffix = f", outline={uniq_o[0]}"
                 return "(" + "styles=[" + ", ".join(rendered) + "]" + out_suffix + ")"
 
-            first_p, last_p = entries[0][1], entries[-1][1]
+            first_p, last_p = entries[0][2], entries[-1][2]
             c0 = (first_p["strokes"][0] if kind == "line" and first_p["strokes"] else first_p["fill"]) or "?"
             c1 = (last_p["strokes"][0] if kind == "line" and last_p["strokes"] else last_p["fill"]) or "?"
             return f"(styles=[{c0} .. {c1}], {len(entries)} classes)"
 
         return None
+
+    def _uvr_class_value(self, cls):
+        """Extract underlying coded value(s) from a CIMUniqueValueClass."""
+        vals = []
+        for uv in getattr(cls, "values", None) or []:
+            fvals = self._item_get(uv, "fieldValues")
+            if fvals is not None:
+                if isinstance(fvals, (list, tuple)):
+                    vals.append("/".join(str(x) for x in fvals))
+                else:
+                    vals.append(str(fvals))
+        if not vals:
+            return ""
+        if len(vals) > 3:
+            return ",".join(vals[:2]) + f",+{len(vals) - 2}"
+        return ",".join(vals)
 
     # ---- typography & label style extraction --------------------------------
     @classmethod
