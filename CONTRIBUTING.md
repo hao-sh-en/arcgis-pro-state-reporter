@@ -8,9 +8,10 @@ Every change must preserve these non-negotiable invariants:
 
 1. **Strictly read-only:** Never modify `.aprx` projects, maps, layers, active selections, CIM definitions, layouts, or geodatabase datasets.
 2. **Zero third-party runtime dependencies:** Use only `arcpy` (guarded as optional at import time) and the Python 3.9+ standard library.
-3. **Remote service safety:** Never call `arcpy.management.GetCount` or `arcpy.da.SearchCursor` on remote web/service layers. Only metadata-only `arcpy.ListFields` is allowed on top-level `FeatureServer` layers.
+3. **Remote service & enterprise geodatabase safety:** Never call `arcpy.management.GetCount` or `arcpy.da.SearchCursor` on remote web services, enterprise geodatabases (including local layers joined to enterprise tables), or unknown sources — only on `"local"` sources, and never open a `SearchCursor` when `GetCount` fails. Only metadata-only `arcpy.ListFields` is allowed on top-level `FeatureServer` layers.
 4. **Defensive ArcPy & CIM access:** ArcGIS Pro versions, layer types, and CIM objects vary widely. Guard optional lookups with safe fallbacks so partial inspection issues degrade gracefully rather than aborting the report.
-5. **Dual entry-point compatibility:** Keep both execution modes working:
+5. **Privacy & secret redaction:** Keep sensitive fields hidden by default in `stats`, `cats`, and small-table previews (leaving hidden columns out of `SearchCursor`), avoid printing enterprise connection strings/server/user/`.sde` names, and scrub home paths, URL query secrets, and DB credentials before writing. Never describe reports as anonymous or automatically safe to share.
+6. **Dual entry-point compatibility:** Keep both execution modes working:
    - Direct zero-install execution in ArcGIS Pro Python Window:
      ```python
      import runpy; runpy.run_path(r"C:\path\to\arcgis-pro-state-reporter\arcgis_pro_state_reporter.py", run_name="__main__").clear()

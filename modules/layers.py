@@ -239,11 +239,15 @@ class LayersMixin:
                 svis = "" if self._try(sub, "visible", True) else "[off]"
                 cnt_str = ""
                 if not self._try(sub, "isBroken"):
-                    try:
-                        c = int(arcpy_mod.management.GetCount(sub)[0])
-                        cnt_str = f"={self._fmt_num(c)}"
-                    except Exception:
-                        cnt_str = ""
+                    sub_src = self._try(sub, "dataSource")
+                    sub_conn = self._try(sub, "connectionProperties")
+                    sub_kind = self._source_kind(sub_src, conn=sub_conn)
+                    if sub_kind not in ("web", "database"):
+                        try:
+                            c = int(arcpy_mod.management.GetCount(sub)[0])
+                            cnt_str = f"={self._fmt_num(c)}"
+                        except Exception:
+                            cnt_str = ""
                 sub_bits.append(f"{svis}{sname}{cnt_str}")
             details.append("sublayers: " + ", ".join(sub_bits))
         return details
@@ -269,17 +273,28 @@ class LayersMixin:
         src = None
         if self._supports(lyr, "DATASOURCE"):
             src = self._try(lyr, "dataSource")
-            details.append("src=" + self.short(src or "?"))
+        conn = self._try(lyr, "connectionProperties")
+        src_kind = self._source_kind(src, conn=conn)
+        if self._supports(lyr, "DATASOURCE"):
+            if src_kind == "database":
+                details.append("src=" + self._format_database_source(src, conn=conn))
+            else:
+                details.append("src=" + self.short(src or "?"))
         mem_tag = " [MEMORY!]" if self._is_memory_source(src) else ""
         head = f"  [{vis}] {name} ({kind}){broken}{mem_tag}"
 
-        is_remote = self._is_remote(src)
         is_tiled_web = self._is_tiled_or_map_service(src)
-        is_local_data = bool(src) and not is_remote and kind in ("feature", "raster") and not broken
+        is_local_data = (src_kind == "local") and kind in ("feature", "raster") and not broken
+        can_describe_meta = (
+            bool(src)
+            and src_kind in ("local", "database")
+            and kind in ("feature", "raster")
+            and not broken
+        )
 
-        # Cached local describe: CRS mismatch check + geometry hint for CIM fill/outline
+        # Cached describe (metadata-only): CRS mismatch check + geometry hint for CIM fill/outline
         geom_hint = None
-        if is_local_data:
+        if can_describe_meta:
             try:
                 dp = self._describe_cached(src)
                 if map_wkid:
@@ -303,6 +318,8 @@ class LayersMixin:
                 src_total = self._get_count_cached(src)
             except Exception:
                 src_total = None
+        elif src_kind == "database" and kind == "feature" and not broken:
+            details.append("rows=skipped (enterprise database)")
 
         sel_n = self._selection_count(lyr) if kind == "feature" and not broken else 0
         if sel_n:
@@ -437,17 +454,25 @@ class LayersMixin:
         arcpy_mod = self._arcpy()
         broken = " [BROKEN!]" if self._try(tbl, "isBroken") else ""
         src = self._try(tbl, "dataSource")
+        conn = self._try(tbl, "connectionProperties")
+        src_kind = self._source_kind(src, conn=conn)
         mem_tag = " [MEMORY!]" if self._is_memory_source(src) else ""
         head = f"  [tbl] {tbl.name}{broken}{mem_tag}"
-        details = [f"src={self.short(src or '?')}"]
+        if src_kind == "database":
+            details = ["src=" + self._format_database_source(src, conn=conn)]
+        else:
+            details = [f"src={self.short(src or '?')}"]
 
-        is_local = bool(src) and not self._is_remote(src) and not broken
+        is_local = (src_kind == "local") and not broken
+        can_describe_meta = bool(src) and src_kind in ("local", "database") and not broken
         src_total = None
         if is_local:
             try:
                 src_total = self._get_count_cached(src)
             except Exception as exc:
                 self.note(f"GetCount tbl {tbl.name}", exc)
+        elif src_kind == "database" and not broken:
+            details.append("rows=skipped (enterprise database)")
 
         sel_n = self._selection_count(tbl) if not broken else 0
         if sel_n:
@@ -484,7 +509,7 @@ class LayersMixin:
                 details.append("charts=[" + ", ".join(charts) + "]")
 
         lines = [head, "        " + " | ".join(details)]
-        if is_local:
+        if can_describe_meta:
             try:
                 dp = self._describe_cached(src)
                 field_str = self._format_fields(self._desc_get(dp, "fields"))
@@ -492,9 +517,9 @@ class LayersMixin:
                     lines.append("        fields: " + field_str)
             except Exception as exc:
                 self.note(f"Describe tbl {tbl.name}", exc)
-            if include_stats and self._cfg("INCLUDE_LAYER_STATS") and sel_n > 0:
-                full_bound = shown_n if shown_n is not None else src_total
-                lines.extend(self._stats_lines(tbl, src, full_bound, dq, sel_n, bool(joins)))
+        if is_local and include_stats and self._cfg("INCLUDE_LAYER_STATS") and sel_n > 0:
+            full_bound = shown_n if shown_n is not None else src_total
+            lines.extend(self._stats_lines(tbl, src, full_bound, dq, sel_n, bool(joins)))
         return lines
 
     def report_maps_and_layouts(self):

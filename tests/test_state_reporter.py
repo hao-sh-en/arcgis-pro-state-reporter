@@ -326,13 +326,24 @@ class TestReporterHelpers(unittest.TestCase):
             types.SimpleNamespace(name="Upgrade_Ports", type="Integer"),
             types.SimpleNamespace(name="Field_Memo", type="String"),
             types.SimpleNamespace(name="Station_Phone", type="String"),
+            types.SimpleNamespace(name="Agency_URL", type="String"),
             types.SimpleNamespace(name="County", type="String"),
         ]
         src = "mock_override_fc"
         custom._desc_cache[custom._norm_key(src)] = ({"fields": fields}, True)
+        # Sensitive fields (Station_Phone) stay hidden even when suffix list is overridden
         num_fields, text_fields = custom._stat_field_lists(None, src, has_joins=False)
         self.assertEqual(num_fields, ["Site_ID", "Upgrade_Ports"])
-        self.assertEqual(text_fields, ["Station_Phone", "County"])
+        self.assertEqual(text_fields, ["Agency_URL", "County"])
+
+        # HIDE_SENSITIVE_FIELDS = False is the only way to opt out and show Station_Phone
+        prev_hide = reporter.HIDE_SENSITIVE_FIELDS
+        reporter.HIDE_SENSITIVE_FIELDS = False
+        try:
+            _, text_fields_optout = custom._stat_field_lists(None, src, has_joins=False)
+        finally:
+            reporter.HIDE_SENSITIVE_FIELDS = prev_hide
+        self.assertEqual(text_fields_optout, ["Station_Phone", "Agency_URL", "County"])
 
         # Verify run() forwards runtime override kwargs to ArcGISProStateReporter
         captured = {}
@@ -495,6 +506,11 @@ class TestReporterHelpers(unittest.TestCase):
             self.assertIn("Ports[sum=30, 10..20]", content)
             self.assertIn("1500x900px (300 dpi)", content)
             self.assertIn("open views    MapView(MainMap, 1:500,000)*", content)
+            self.assertIn(
+                "note: contains file paths, field names and data values - review before sharing",
+                content,
+            )
+            self.assertIn("(review before sharing)", buf.getvalue())
             self.assertNotIn("[DISTORTED]", content)
             self.assertNotIn("Notes while inspecting", content)
 
@@ -1018,6 +1034,372 @@ class TestReporterHelpers(unittest.TestCase):
         out2 = "\n".join(self.exp.lines)
         self.assertIn("other elements: GRAPHIC_ELEMENT=2", out2)
         self.assertNotIn("named:", out2)
+
+    def test_source_kind_classification(self):
+        # Local file-based paths (Windows drive, UNC, POSIX) and memory sources
+        self.assertEqual(self.exp._source_kind(r"C:\proj\data.gdb\Parcels", {}), "local")
+        self.assertEqual(self.exp._source_kind(r"\\nas\gis\a.gdb\x", {}), "local")
+        self.assertEqual(self.exp._source_kind("/mnt/gis/data.gdb/Parcels", {}), "local")
+        self.assertEqual(self.exp._source_kind(r"memory\TempBuf", {}), "local")
+        self.assertEqual(self.exp._source_kind(r"in_memory\Scratch", {}), "local")
+
+        # Web sources
+        self.assertEqual(self.exp._source_kind("https://example.org/FeatureServer/0", {}), "web")
+        self.assertEqual(
+            self.exp._source_kind(r"C:\neutral\Layer", {"connection_info": {"url": "https://example.org"}}),
+            "web",
+        )
+
+        # Enterprise database sources
+        self.assertEqual(self.exp._source_kind(r"C:\proj\prod.sde\GIS.DBO.Parcels", {}), "database")
+        self.assertEqual(
+            self.exp._source_kind("SERVER=sql01,INSTANCE=sde:sqlserver:sql01,USER=jroe,Dataset=GIS.DBO.Parcels", {}),
+            "database",
+        )
+        self.assertEqual(
+            self.exp._source_kind(
+                r"C:\proj\neutral\Parcels",
+                {"workspace_factory": "SDE", "dataset": "GIS.DBO.Parcels"},
+            ),
+            "database",
+        )
+        self.assertEqual(
+            self.exp._source_kind(
+                r"C:\proj\local.gdb\Parcels",
+                {
+                    "source": {"workspace_factory": "File Geodatabase", "connection_info": {"database": r"C:\proj\local.gdb"}},
+                    "destination": {
+                        "source": {"workspace_factory": "File Geodatabase"},
+                        "destination": {"workspace_factory": "SDE", "connection_info": {"server": "gis-sql01"}},
+                    },
+                },
+            ),
+            "database",
+        )
+
+        # Unknown relative / empty sources
+        self.assertEqual(self.exp._source_kind("GIS.DBO.Parcels", {}), "unknown")
+        self.assertEqual(self.exp._source_kind("", {}), "unknown")
+
+    def test_enterprise_geodatabase_layers_and_tables_never_scanned(self):
+        mock_arcpy = types.ModuleType("arcpy")
+        calls = {"get_count": 0, "cursor": 0, "describe": 0}
+
+        def fail_get_count(target):
+            calls["get_count"] += 1
+            raise AssertionError(f"GetCount must not be called on enterprise source: {target}")
+
+        def fail_cursor(*args, **kwargs):
+            calls["cursor"] += 1
+            raise AssertionError("SearchCursor must not be called on enterprise source")
+
+        def mock_describe(path):
+            calls["describe"] += 1
+            return {
+                "shapeType": "Polygon",
+                "spatialReference": types.SimpleNamespace(factoryCode=4326),
+                "fields": [
+                    types.SimpleNamespace(name="OBJECTID", type="OID"),
+                    types.SimpleNamespace(name="Parcel_Acres", type="Double"),
+                ],
+            }
+
+        mock_arcpy.da = types.SimpleNamespace(Describe=mock_describe, SearchCursor=fail_cursor)
+        mock_arcpy.management = types.SimpleNamespace(GetCount=fail_get_count)
+
+        class MockEntLayer:
+            def __init__(self, name, src, conn=None, dq=""):
+                self.name = name
+                self.longName = name
+                self.visible = True
+                self.isBroken = False
+                self.isNetworkAnalystLayer = False
+                self.isGroupLayer = False
+                self.isBasemapLayer = False
+                self.isFeatureLayer = True
+                self.isRasterLayer = False
+                self.isWebLayer = False
+                self.dataSource = src
+                self.connectionProperties = conn if conn is not None else {}
+                self.definitionQuery = dq
+                self.symbology = None
+                self.transparency = 0
+                self.showLabels = False
+                self.isTimeEnabled = False
+
+            def supports(self, prop):
+                return prop in ("DATASOURCE", "DEFINITIONQUERY")
+
+            def getSelectionSet(self):
+                return None
+
+            def listCharts(self):
+                return []
+
+            def getDefinition(self, v):
+                return types.SimpleNamespace(blendingMode="Alpha", featureBlendingMode="None", charts=[], labelClasses=[])
+
+        class MockEntTable:
+            def __init__(self, name, src, conn=None):
+                self.name = name
+                self.isBroken = False
+                self.dataSource = src
+                self.connectionProperties = conn if conn is not None else {}
+                self.definitionQuery = ""
+
+            def getSelectionSet(self):
+                return [1, 2]
+
+            def listCharts(self):
+                return []
+
+        ent_cases = [
+            ("SdePath", r"C:\proj\prod.sde\GIS.DBO.Parcels", {}),
+            (
+                "ConnString",
+                "SERVER=sql-prod01,INSTANCE=sde:sqlserver:sql-prod01,USER=alice,PASSWORD=topsecret,Dataset=GIS.DBO.Parcels",
+                {},
+            ),
+            (
+                "NeutralSdeConn",
+                r"C:\proj\neutral\Parcels",
+                {"workspace_factory": "SDE", "dataset": "GIS.DBO.Parcels", "connection_info": {"server": "sql-prod01"}},
+            ),
+            (
+                "JoinedToSde",
+                r"C:\proj\local.gdb\LocalParcels",
+                {
+                    "source": {"workspace_factory": "File Geodatabase", "dataset": "LocalParcels"},
+                    "destination": {
+                        "workspace_factory": "SDE",
+                        "dataset": "GIS.DBO.OwnerLookup",
+                        "connection_info": {"instance": "sde:postgresql:sql-prod01"},
+                    },
+                },
+            ),
+        ]
+
+        prev_arcpy = reporter.arcpy
+        reporter.arcpy = mock_arcpy
+        try:
+            for label, src, conn in ent_cases:
+                lyr = MockEntLayer(label, src, conn=conn, dq="Status = 1")
+                out = "\n".join(self.exp._layer_lines(lyr, 2927, include_stats=True))
+                self.assertIn("src=<database>\\", out, label)
+                self.assertIn("rows=skipped (enterprise database)", out, label)
+                self.assertIn("sr=WKID 4326 (!=map)", out, label)
+                for secret in ("prod.sde", "sql-prod01", "alice", "topsecret", "SERVER=", "INSTANCE="):
+                    self.assertNotIn(secret, out, f"{label} leaked {secret}")
+
+                tbl = MockEntTable(label + "_Tbl", src, conn=conn)
+                tout = "\n".join(self.exp._table_lines(tbl, include_stats=True))
+                self.assertIn("src=<database>\\", tout, label)
+                self.assertIn("rows=skipped (enterprise database)", tout, label)
+                for secret in ("prod.sde", "sql-prod01", "alice", "topsecret", "SERVER=", "INSTANCE="):
+                    self.assertNotIn(secret, tout, f"{label} table leaked {secret}")
+
+            # Network Analyst sublayers: skip database/web, keep unknown
+            na_counts = []
+            mock_arcpy.management = types.SimpleNamespace(
+                GetCount=lambda sub: (na_counts.append(sub.name) or ["7"])
+            )
+            sub_unknown = types.SimpleNamespace(name="Facilities", visible=True, isBroken=False, dataSource="", connectionProperties={})
+            sub_db = types.SimpleNamespace(name="Barriers", visible=True, isBroken=False, dataSource=r"C:\p\x.sde\GIS.Barriers", connectionProperties={})
+            sub_web = types.SimpleNamespace(name="WebSub", visible=True, isBroken=False, dataSource="https://example.org/FeatureServer/0", connectionProperties={})
+            na_lyr = types.SimpleNamespace(listLayers=lambda: [sub_unknown, sub_db, sub_web])
+            na_details = " | ".join(self.exp._na_layer_details(na_lyr, None, []))
+            self.assertEqual(na_counts, ["Facilities"])
+            self.assertIn("Facilities=7", na_details)
+            self.assertIn("Barriers", na_details)
+            self.assertNotIn("Barriers=7", na_details)
+        finally:
+            reporter.arcpy = prev_arcpy
+
+        self.assertEqual(calls["get_count"], 0)
+        self.assertEqual(calls["cursor"], 0)
+        self.assertGreater(calls["describe"], 0)
+
+    def test_local_layer_getcount_failure_skips_searchcursor(self):
+        mock_arcpy = types.ModuleType("arcpy")
+        cursor_called = {"count": 0}
+
+        def raising_get_count(target):
+            raise RuntimeError("locked table")
+
+        def fail_cursor(*args, **kwargs):
+            cursor_called["count"] += 1
+            raise AssertionError("SearchCursor must not run when GetCount fails")
+
+        mock_arcpy.da = types.SimpleNamespace(
+            Describe=lambda p: {
+                "shapeType": "Point",
+                "spatialReference": types.SimpleNamespace(factoryCode=2927),
+                "fields": [
+                    types.SimpleNamespace(name="OBJECTID", type="OID"),
+                    types.SimpleNamespace(name="Ports", type="Integer"),
+                ],
+            },
+            SearchCursor=fail_cursor,
+        )
+        mock_arcpy.management = types.SimpleNamespace(GetCount=raising_get_count)
+
+        class MockLocalLyr:
+            name = "LockedSites"
+            longName = "LockedSites"
+            visible = True
+            isBroken = False
+            isNetworkAnalystLayer = False
+            isGroupLayer = False
+            isBasemapLayer = False
+            isFeatureLayer = True
+            isRasterLayer = False
+            isWebLayer = False
+            dataSource = r"C:\proj\local.gdb\LockedSites"
+            connectionProperties = {}
+            definitionQuery = ""
+            symbology = None
+            transparency = 0
+            showLabels = False
+            isTimeEnabled = False
+
+            def supports(self, prop):
+                return prop in ("DATASOURCE", "DEFINITIONQUERY")
+
+            def getSelectionSet(self):
+                return [1, 2, 3]
+
+            def listCharts(self):
+                return []
+
+            def getDefinition(self, v):
+                return types.SimpleNamespace(blendingMode="Alpha", featureBlendingMode="None", charts=[], labelClasses=[])
+
+        prev_arcpy = reporter.arcpy
+        reporter.arcpy = mock_arcpy
+        try:
+            out = "\n".join(self.exp._layer_lines(MockLocalLyr(), 2927, include_stats=True))
+        finally:
+            reporter.arcpy = prev_arcpy
+
+        self.assertEqual(cursor_called["count"], 0)
+        self.assertIn("stats: (skipped, row count unavailable)", out)
+
+    def test_sensitive_field_detection_and_table_preview_redaction(self):
+        for name in (
+            "PhoneNumber",
+            "E-Mail",
+            "EmailAddr",
+            "OWNER",
+            "Owner_Name",
+            "GIS.DBO.Parcels.OWNER",
+            "First_Name",
+            "LastName",
+            "Full_Name",
+            "ContactName",
+            "Street_Addr",
+            "User_Password",
+            "SSN",
+            "DOB",
+            "Birth_Date",
+        ):
+            self.assertTrue(self.exp._is_sensitive_field(name), f"Expected sensitive: {name}")
+
+        for name in ("OWNERSHIP", "OwnerType", "ClassName", "Description", "Notes", "County", "Upgrade_Ports"):
+            self.assertFalse(self.exp._is_sensitive_field(name), f"Expected non-sensitive: {name}")
+
+        # Sensitive numeric and text fields excluded from stats/cats
+        fields = [
+            types.SimpleNamespace(name="SSN", type="Integer"),
+            types.SimpleNamespace(name="PhoneNumber", type="String"),
+            types.SimpleNamespace(name="EmailAddr", type="String"),
+            types.SimpleNamespace(name="OWNER", type="String"),
+            types.SimpleNamespace(name="OWNERSHIP", type="String"),
+            types.SimpleNamespace(name="OwnerType", type="String"),
+            types.SimpleNamespace(name="Upgrade_Ports", type="Integer"),
+        ]
+        self.exp._desc_cache[self.exp._norm_key("mock_pii")] = ({"fields": fields}, True)
+        num_f, txt_f = self.exp._stat_field_lists(None, "mock_pii", has_joins=False)
+        self.assertEqual(num_f, ["Upgrade_Ports"])
+        self.assertEqual(txt_f, ["OWNERSHIP", "OwnerType"])
+
+        # Table preview: cursor must NEVER request hidden columns, cells show <hidden>, Description stays visible
+        requested_cols = []
+        mock_arcpy = types.ModuleType("arcpy")
+
+        class SpyCursor:
+            def __init__(self, path, cols):
+                requested_cols.append(list(cols))
+                self._rows = [("P1", "Primary route"), ("P2", "Backup route")]
+
+            def __enter__(self):
+                return iter(self._rows)
+
+            def __exit__(self, *args):
+                pass
+
+        mock_arcpy.da = types.SimpleNamespace(SearchCursor=SpyCursor)
+        tbl_fields = [
+            types.SimpleNamespace(name="OBJECTID", type="OID"),
+            types.SimpleNamespace(name="Code", type="String"),
+            types.SimpleNamespace(name="Owner_Name", type="String"),
+            types.SimpleNamespace(name="PhoneNumber", type="String"),
+            types.SimpleNamespace(name="Description", type="String"),
+        ]
+        all_sensitive_fields = [
+            types.SimpleNamespace(name="OBJECTID", type="OID"),
+            types.SimpleNamespace(name="OWNER", type="String"),
+            types.SimpleNamespace(name="EmailAddr", type="String"),
+        ]
+
+        prev_arcpy = reporter.arcpy
+        reporter.arcpy = mock_arcpy
+        try:
+            self.exp.lines = []
+            self.exp._report_table_preview("mock_tbl", "Lookup", tbl_fields, 2)
+            out = "\n".join(self.exp.lines)
+            self.assertEqual(requested_cols, [["Code", "Description"]])
+            self.assertIn("Code | Owner_Name | PhoneNumber | Description", out)
+            self.assertIn("P1   | <hidden>   | <hidden>    | Primary route", out)
+
+            # All-sensitive table skips preview completely without opening cursor
+            self.exp.lines = []
+            self.exp._report_table_preview("mock_tbl2", "OnlyPII", all_sensitive_fields, 2)
+            self.assertEqual(self.exp.lines, [])
+            self.assertEqual(len(requested_cols), 1)
+        finally:
+            reporter.arcpy = prev_arcpy
+
+    def test_scrub_text_paths_tokens_and_connection_strings(self):
+        raw = "\n".join([
+            r"aprx          C:\Users\jroe\Projects\Demo\Demo.aprx",
+            r"alt           c:/users/JROE/Projects/Demo/Demo.aprx",
+            r"exact         C:\Users\jroe",
+            r"sibling       C:\Users\jroe2\Projects\Other.aprx",
+            r"sibling2      C:\Users\jroe_old\Projects\Other.aprx",
+            "url1          https://gis.example.org/FeatureServer/0?token=SecretTok123&f=json",
+            "url2          https://maps.example.org/tiles?api_key=K99&sig=abc123&key=val&signature=xyz#top",
+            "conn1         SERVER=gis-sql01,INSTANCE=sde:sqlserver:gis-sql01,USER=jroe,PASSWORD=p@ss!,Dataset=GIS.DBO.Parcels",
+            "conn2         ENCRYPTED_PASSWORD=000022ff;DB_CONNECTION_PROPERTIES=prod.corp.local",
+        ])
+        scrubbed = self.exp._scrub_text(raw, home_dir=r"C:\Users\jroe")
+
+        self.assertIn(r"aprx          %USERPROFILE%\Projects\Demo\Demo.aprx", scrubbed)
+        self.assertIn("alt           %USERPROFILE%/Projects/Demo/Demo.aprx", scrubbed)
+        self.assertIn("exact         %USERPROFILE%", scrubbed)
+        # jroe2 and jroe_old must NOT be corrupted
+        self.assertIn(r"sibling       C:\Users\jroe2\Projects\Other.aprx", scrubbed)
+        self.assertIn(r"sibling2      C:\Users\jroe_old\Projects\Other.aprx", scrubbed)
+        # URL query tokens hidden, non-secret params preserved
+        self.assertIn("https://gis.example.org/FeatureServer/0?token=<hidden>&f=json", scrubbed)
+        self.assertIn("https://maps.example.org/tiles?api_key=<hidden>&sig=<hidden>&key=<hidden>&signature=<hidden>#top", scrubbed)
+        # DB connection secrets hidden, Dataset preserved
+        self.assertIn(
+            "SERVER=<hidden>,INSTANCE=<hidden>,USER=<hidden>,PASSWORD=<hidden>,Dataset=GIS.DBO.Parcels",
+            scrubbed,
+        )
+        self.assertIn("ENCRYPTED_PASSWORD=<hidden>;DB_CONNECTION_PROPERTIES=<hidden>", scrubbed)
+        for secret in ("SecretTok123", "K99", "p@ss!", "000022ff", "prod.corp.local", "gis-sql01"):
+            self.assertNotIn(secret, scrubbed)
 
 
 if __name__ == "__main__":
