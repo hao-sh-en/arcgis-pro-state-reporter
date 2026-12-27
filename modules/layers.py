@@ -213,7 +213,12 @@ class LayersMixin:
                 or self._try(self._try(cim, "networkDatasetConnection"), "dataset")
             )
             if nd:
-                details.append("nd=" + self.short(nd))
+                nd_str = (
+                    self._format_database_source(nd)
+                    if self._is_sde_source_str(nd)
+                    else self.short(nd)
+                )
+                details.append("nd=" + nd_str)
         if solver:
             details.insert(0, f"solver={solver}")
 
@@ -275,8 +280,9 @@ class LayersMixin:
             src = self._try(lyr, "dataSource")
         conn = self._try(lyr, "connectionProperties")
         src_kind = self._source_kind(src, conn=conn)
+        joined_to_db = src_kind == "database" and self._is_local_joined_to_database(src, conn=conn)
         if self._supports(lyr, "DATASOURCE"):
-            if src_kind == "database":
+            if src_kind == "database" and not joined_to_db:
                 details.append("src=" + self._format_database_source(src, conn=conn))
             else:
                 details.append("src=" + self.short(src or "?"))
@@ -319,7 +325,10 @@ class LayersMixin:
             except Exception:
                 src_total = None
         elif src_kind == "database" and kind == "feature" and not broken:
-            details.append("rows=skipped (enterprise database)")
+            if joined_to_db:
+                details.append("rows=skipped (joined to enterprise database)")
+            else:
+                details.append("rows=skipped (enterprise database)")
 
         sel_n = self._selection_count(lyr) if kind == "feature" and not broken else 0
         if sel_n:
@@ -456,9 +465,10 @@ class LayersMixin:
         src = self._try(tbl, "dataSource")
         conn = self._try(tbl, "connectionProperties")
         src_kind = self._source_kind(src, conn=conn)
+        joined_to_db = src_kind == "database" and self._is_local_joined_to_database(src, conn=conn)
         mem_tag = " [MEMORY!]" if self._is_memory_source(src) else ""
         head = f"  [tbl] {tbl.name}{broken}{mem_tag}"
-        if src_kind == "database":
+        if src_kind == "database" and not joined_to_db:
             details = ["src=" + self._format_database_source(src, conn=conn)]
         else:
             details = [f"src={self.short(src or '?')}"]
@@ -472,7 +482,10 @@ class LayersMixin:
             except Exception as exc:
                 self.note(f"GetCount tbl {tbl.name}", exc)
         elif src_kind == "database" and not broken:
-            details.append("rows=skipped (enterprise database)")
+            if joined_to_db:
+                details.append("rows=skipped (joined to enterprise database)")
+            else:
+                details.append("rows=skipped (enterprise database)")
 
         sel_n = self._selection_count(tbl) if not broken else 0
         if sel_n:

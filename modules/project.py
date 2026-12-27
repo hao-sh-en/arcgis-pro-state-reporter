@@ -256,7 +256,12 @@ class ProjectMixin:
         self.out(f"aprx          {aprx_path}")
         self.out(f"aprx saved    {saved_str}{stale_flag}")
         self.out(f"project dir   {self.project_dir}")
-        self.out(f"default gdb   {self.short(self._try(self.aprx, 'defaultGeodatabase', '(none)'))}")
+        default_gdb = self._try(self.aprx, "defaultGeodatabase")
+        if default_gdb and self._is_sde_source_str(default_gdb):
+            default_gdb_str = "<database>.sde"
+        else:
+            default_gdb_str = self.short(default_gdb or "(none)")
+        self.out(f"default gdb   {default_gdb_str}")
         active_map = self._try(self.aprx, "activeMap")
         self.out(f"active map    {self._try(active_map, 'name', '(none)')}")
         self.out(f"active view   {active_view_str}")
@@ -297,12 +302,13 @@ class ProjectMixin:
             if entry.is_dir():
                 self.out(f"  {entry.name}/")
             else:
+                display_name = "<database>.sde" if entry.name.lower().endswith(".sde") else entry.name
                 try:
                     st = entry.stat()
                     mtime = dt.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")
-                    self.out(f"  {entry.name}  {self._fmt_size(st.st_size)}  {mtime}")
+                    self.out(f"  {display_name}  {self._fmt_size(st.st_size)}  {mtime}")
                 except OSError:
-                    self.out(f"  {entry.name}")
+                    self.out(f"  {display_name}")
         if shown == 0:
             self.out("  (no user files)")
         self.out()

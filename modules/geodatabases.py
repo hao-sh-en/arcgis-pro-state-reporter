@@ -14,7 +14,7 @@ class GeodatabasesMixin:
         gdbs = []
 
         def add_gdb(path):
-            if not path or not os.path.isdir(path):
+            if not path or self._is_sde_source_str(path) or not os.path.isdir(path):
                 return
             key = os.path.normcase(os.path.normpath(path))
             if key not in seen:

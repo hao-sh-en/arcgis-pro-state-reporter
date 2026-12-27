@@ -1165,8 +1165,11 @@ class TestReporterHelpers(unittest.TestCase):
                 r"C:\proj\neutral\Parcels",
                 {"workspace_factory": "SDE", "dataset": "GIS.DBO.Parcels", "connection_info": {"server": "sql-prod01"}},
             ),
+        ]
+
+        joined_cases = [
             (
-                "JoinedToSde",
+                "JoinedToSdeDest",
                 r"C:\proj\local.gdb\LocalParcels",
                 {
                     "source": {"workspace_factory": "File Geodatabase", "dataset": "LocalParcels"},
@@ -1174,6 +1177,22 @@ class TestReporterHelpers(unittest.TestCase):
                         "workspace_factory": "SDE",
                         "dataset": "GIS.DBO.OwnerLookup",
                         "connection_info": {"instance": "sde:postgresql:sql-prod01"},
+                    },
+                },
+            ),
+            (
+                "JoinedToSdeSource",
+                r"C:\proj\local.gdb\LocalParcels",
+                {
+                    "source": {
+                        "workspace_factory": "SDE",
+                        "dataset": "GIS.DBO.OwnerLookup",
+                        "connection_info": {"server": "sql-prod01"},
+                    },
+                    "destination": {
+                        "workspace_factory": "File Geodatabase",
+                        "dataset": "LocalParcels",
+                        "connection_info": {"database": r"C:\proj\local.gdb"},
                     },
                 },
             ),
@@ -1196,6 +1215,24 @@ class TestReporterHelpers(unittest.TestCase):
                 self.assertIn("src=<database>\\", tout, label)
                 self.assertIn("rows=skipped (enterprise database)", tout, label)
                 for secret in ("prod.sde", "sql-prod01", "alice", "topsecret", "SERVER=", "INSTANCE="):
+                    self.assertNotIn(secret, tout, f"{label} table leaked {secret}")
+
+            # Local layers/tables joined to enterprise tables keep real local src path
+            for label, src, conn in joined_cases:
+                lyr = MockEntLayer(label, src, conn=conn, dq="Status = 1")
+                out = "\n".join(self.exp._layer_lines(lyr, 2927, include_stats=True))
+                self.assertIn(r"src=C:\proj\local.gdb\LocalParcels", out, label)
+                self.assertNotIn("src=<database>", out, label)
+                self.assertIn("rows=skipped (joined to enterprise database)", out, label)
+                for secret in ("sql-prod01", "sde:postgresql", "SERVER=", "INSTANCE="):
+                    self.assertNotIn(secret, out, f"{label} leaked {secret}")
+
+                tbl = MockEntTable(label + "_Tbl", src, conn=conn)
+                tout = "\n".join(self.exp._table_lines(tbl, include_stats=True))
+                self.assertIn(r"src=C:\proj\local.gdb\LocalParcels", tout, label)
+                self.assertNotIn("src=<database>", tout, label)
+                self.assertIn("rows=skipped (joined to enterprise database)", tout, label)
+                for secret in ("sql-prod01", "sde:postgresql", "SERVER=", "INSTANCE="):
                     self.assertNotIn(secret, tout, f"{label} table leaked {secret}")
 
             # Network Analyst sublayers: skip database/web, keep unknown
@@ -1369,6 +1406,31 @@ class TestReporterHelpers(unittest.TestCase):
         finally:
             reporter.arcpy = prev_arcpy
 
+    def test_custom_sensitive_field_settings_normalized(self):
+        prev_names = reporter.SENSITIVE_FIELD_NAMES
+        prev_subs = reporter.SENSITIVE_FIELD_SUBSTRINGS
+        try:
+            reporter.SENSITIVE_FIELD_NAMES = prev_names + ("Tenant_Name", "___")
+            reporter.SENSITIVE_FIELD_SUBSTRINGS = prev_subs + ("Tax-ID", "")
+
+            for name in ("Tenant_Name", "TenantName", "Parcels.TENANT_NAME", "Tenant-Name", "Primary_Tax_ID", "TaxIDNum"):
+                self.assertTrue(self.exp._is_sensitive_field(name), f"Expected sensitive: {name}")
+            for name in ("County", "Upgrade_Ports", "TenantCode"):
+                self.assertFalse(self.exp._is_sensitive_field(name), f"Expected non-sensitive: {name}")
+
+            fields = [
+                types.SimpleNamespace(name="Tenant_Name", type="String"),
+                types.SimpleNamespace(name="Primary_Tax_ID", type="Integer"),
+                types.SimpleNamespace(name="County", type="String"),
+            ]
+            self.exp._desc_cache[self.exp._norm_key("mock_custom_pii")] = ({"fields": fields}, True)
+            num_f, txt_f = self.exp._stat_field_lists(None, "mock_custom_pii", has_joins=False)
+            self.assertEqual(num_f, [])
+            self.assertEqual(txt_f, ["County"])
+        finally:
+            reporter.SENSITIVE_FIELD_NAMES = prev_names
+            reporter.SENSITIVE_FIELD_SUBSTRINGS = prev_subs
+
     def test_scrub_text_paths_tokens_and_connection_strings(self):
         raw = "\n".join([
             r"aprx          C:\Users\jroe\Projects\Demo\Demo.aprx",
@@ -1378,8 +1440,17 @@ class TestReporterHelpers(unittest.TestCase):
             r"sibling2      C:\Users\jroe_old\Projects\Other.aprx",
             "url1          https://gis.example.org/FeatureServer/0?token=SecretTok123&f=json",
             "url2          https://maps.example.org/tiles?api_key=K99&sig=abc123&key=val&signature=xyz#top",
+            "url3          https://api.example.org/data?access_token=AT1&apikey=AK2&subscription-key=SK3&X-Amz-Signature=SIG4&X-Amz-Expires=300&client_secret=CS5&user_password=PW6&auth_sig=AS7&where=key=1",
             "conn1         SERVER=gis-sql01,INSTANCE=sde:sqlserver:gis-sql01,USER=jroe,PASSWORD=p@ss!,Dataset=GIS.DBO.Parcels",
             "conn2         ENCRYPTED_PASSWORD=000022ff;DB_CONNECTION_PROPERTIES=prod.corp.local",
+            'conn3         SERVER=gis-sql02;USER="alice smith";PASSWORD="my secret";DATABASE=prod',
+            "conn4         note=SERVER=gis-sql03;ENCRYPTED_PASSWORD=0000ab==;USER=carol",
+            'pw_dq         PASSWORD="quoted_secret"',
+            "pw_sq         PASSWORD='single_secret'",
+            "pw_sp         query=Password = 'spaced_secret' AND Status = 'Open'",
+            "normal_q      query=User = 5 AND Status = 'Open'",
+            "normal_cats   cats (n=15, 0 nulls): Role[2 vals: User=12, Admin=3]",
+            "normal_sep    notes: Server=5, Local=2; User=12; Admin=3",
         ])
         scrubbed = self.exp._scrub_text(raw, home_dir=r"C:\Users\jroe")
 
@@ -1389,17 +1460,103 @@ class TestReporterHelpers(unittest.TestCase):
         # jroe2 and jroe_old must NOT be corrupted
         self.assertIn(r"sibling       C:\Users\jroe2\Projects\Other.aprx", scrubbed)
         self.assertIn(r"sibling2      C:\Users\jroe_old\Projects\Other.aprx", scrubbed)
-        # URL query tokens hidden, non-secret params preserved
+        # URL query secrets (including suffix matches) hidden, non-secret params preserved
         self.assertIn("https://gis.example.org/FeatureServer/0?token=<hidden>&f=json", scrubbed)
         self.assertIn("https://maps.example.org/tiles?api_key=<hidden>&sig=<hidden>&key=<hidden>&signature=<hidden>#top", scrubbed)
-        # DB connection secrets hidden, Dataset preserved
+        self.assertIn(
+            "https://api.example.org/data?access_token=<hidden>&apikey=<hidden>&subscription-key=<hidden>"
+            "&X-Amz-Signature=<hidden>&X-Amz-Expires=300&client_secret=<hidden>&user_password=<hidden>"
+            "&auth_sig=<hidden>&where=key=1",
+            scrubbed,
+        )
+        # DB connection secrets hidden, Dataset/DATABASE preserved
         self.assertIn(
             "SERVER=<hidden>,INSTANCE=<hidden>,USER=<hidden>,PASSWORD=<hidden>,Dataset=GIS.DBO.Parcels",
             scrubbed,
         )
         self.assertIn("ENCRYPTED_PASSWORD=<hidden>;DB_CONNECTION_PROPERTIES=<hidden>", scrubbed)
-        for secret in ("SecretTok123", "K99", "p@ss!", "000022ff", "prod.corp.local", "gis-sql01"):
+        self.assertIn("SERVER=<hidden>;USER=<hidden>;PASSWORD=<hidden>;DATABASE=prod", scrubbed)
+        self.assertIn("note=SERVER=<hidden>;ENCRYPTED_PASSWORD=<hidden>;USER=<hidden>", scrubbed)
+        # PASSWORD always redacted, quoted or unquoted
+        self.assertIn("pw_dq         PASSWORD=<hidden>", scrubbed)
+        self.assertIn("pw_sq         PASSWORD=<hidden>", scrubbed)
+        self.assertIn("pw_sp         query=Password = <hidden> AND Status = 'Open'", scrubbed)
+        # Normal report text with User/Server is NOT damaged
+        self.assertIn("normal_q      query=User = 5 AND Status = 'Open'", scrubbed)
+        self.assertIn("normal_cats   cats (n=15, 0 nulls): Role[2 vals: User=12, Admin=3]", scrubbed)
+        self.assertIn("normal_sep    notes: Server=5, Local=2; User=12; Admin=3", scrubbed)
+        for secret in (
+            "SecretTok123", "K99", "AT1", "AK2", "SK3", "SIG4", "CS5", "PW6", "AS7",
+            "p@ss!", "000022ff", "0000ab==", "prod.corp.local", "gis-sql01", "gis-sql02", "gis-sql03", "carol",
+            "alice smith", "my secret", "quoted_secret", "single_secret", "spaced_secret",
+        ):
             self.assertNotIn(secret, scrubbed)
+
+    def test_sde_filenames_redacted_in_default_gdb_files_and_notes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            aprx_path = os.path.join(tmpdir, "Demo.aprx")
+            sde_path = os.path.join(tmpdir, "gis_prod_jroe.sde")
+            note_path = os.path.join(tmpdir, "readme.txt")
+            open(aprx_path, "w").close()
+            open(sde_path, "w").close()
+            open(note_path, "w").close()
+
+            self.exp.project_dir = tmpdir
+            self.exp.aprx = types.SimpleNamespace(
+                filePath=aprx_path,
+                defaultGeodatabase=sde_path,
+                activeMap=None,
+                activeView=None,
+                folderConnections=[],
+            )
+
+            # 1. default gdb prints <database>.sde
+            self.exp.lines = []
+            self.exp.report_project_header()
+            header_out = "\n".join(self.exp.lines)
+            self.assertIn("default gdb   <database>.sde", header_out)
+            self.assertNotIn("gis_prod_jroe", header_out)
+
+            # External .sde path as default gdb also prints <database>.sde
+            self.exp.aprx.defaultGeodatabase = r"C:\Connections\sql01_alice.sde"
+            self.exp.lines = []
+            self.exp.report_project_header()
+            header_ext = "\n".join(self.exp.lines)
+            self.assertIn("default gdb   <database>.sde", header_ext)
+            self.assertNotIn("sql01_alice", header_ext)
+
+            # 2. project file list prints <database>.sde
+            self.exp.lines = []
+            self.exp.report_files()
+            files_out = "\n".join(self.exp.lines)
+            self.assertIn("  <database>.sde  ", files_out)
+            self.assertIn("  readme.txt  ", files_out)
+            self.assertNotIn("gis_prod_jroe", files_out)
+
+            # 3. error notes replace .sde filenames with <database>.sde (idempotently)
+            self.exp.notes = []
+            self.exp.note(
+                "Describe tbl Owner",
+                OSError(r'"C:\Connections\sql01_alice.sde\GIS.DBO.Owner" does not exist'),
+            )
+            self.exp.note(
+                "Describe tbl Spaced",
+                OSError(r'"C:\Users\jroe\My Docs\prod sql01.sde\GIS.DBO.Owner" does not exist'),
+            )
+            self.exp.note(
+                "layer Parcels",
+                RuntimeError("Cannot open prod_sql02_bob.SDE"),
+            )
+            notes_raw = "\n".join(self.exp.notes)
+            notes_scrubbed = self.exp._scrub_text(notes_raw, home_dir=r"C:\Users\jroe")
+            for text in (notes_raw, notes_scrubbed):
+                self.assertIn(r'"C:\Connections\<database>.sde\GIS.DBO.Owner"', text)
+                self.assertIn("Cannot open <database>.sde", text)
+                for leaked in ("sql01_alice.sde", "prod sql01.sde", "prod_sql02_bob.SDE"):
+                    self.assertNotIn(leaked, text)
+            self.assertIn(r'"%USERPROFILE%\My Docs\<database>.sde\GIS.DBO.Owner"', notes_scrubbed)
+            # Idempotent on repeated scrubbing
+            self.assertEqual(self.exp._scrub_text(notes_scrubbed, home_dir=r"C:\Users\jroe"), notes_scrubbed)
 
 
 if __name__ == "__main__":
