@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.7.1] - 2026-12-27
+## [0.7.1] - 2026-12-28
 
 ### Added
 - **Enterprise geodatabase source classification:** Added `_source_kind(src, conn)` in `modules/helpers.py` to classify layer and table sources as `"web"`, `"database"`, `"local"`, or `"unknown"` (recursively inspecting nested `connectionProperties` for joins, `.sde` path segments, and `SERVER=`/`INSTANCE=` connection strings). Only `"local"` sources (Windows drive paths, UNC paths, POSIX paths, and `memory\`/`in_memory\`) are counted or scanned.
