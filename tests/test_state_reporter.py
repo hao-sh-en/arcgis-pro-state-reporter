@@ -1547,16 +1547,28 @@ class TestReporterHelpers(unittest.TestCase):
                 "layer Parcels",
                 RuntimeError("Cannot open prod_sql02_bob.SDE"),
             )
+            self.exp.note(
+                "layer Parens",
+                RuntimeError("Cannot open prod(gis_editor).sde"),
+            )
             notes_raw = "\n".join(self.exp.notes)
             notes_scrubbed = self.exp._scrub_text(notes_raw, home_dir=r"C:\Users\jroe")
             for text in (notes_raw, notes_scrubbed):
                 self.assertIn(r'"C:\Connections\<database>.sde\GIS.DBO.Owner"', text)
                 self.assertIn("Cannot open <database>.sde", text)
-                for leaked in ("sql01_alice.sde", "prod sql01.sde", "prod_sql02_bob.SDE"):
+                self.assertIn("layer Parens: RuntimeError: Cannot open <database>.sde", text)
+                for leaked in ("sql01_alice.sde", "prod sql01.sde", "prod_sql02_bob.SDE", "prod(gis_editor).sde"):
                     self.assertNotIn(leaked, text)
             self.assertIn(r'"%USERPROFILE%\My Docs\<database>.sde\GIS.DBO.Owner"', notes_scrubbed)
             # Idempotent on repeated scrubbing
             self.assertEqual(self.exp._scrub_text(notes_scrubbed, home_dir=r"C:\Users\jroe"), notes_scrubbed)
+
+            # Table/layer names owned by the 'sde' schema must NOT be mangled
+            sde_owner_text = (
+                r"src=<database>\GISDB.sde.Parcels | joined=GISDB.sde.Parcels "
+                r"| query=GISDB.sde.Parcels.Status = 1"
+            )
+            self.assertEqual(self.exp._scrub_text(sde_owner_text, home_dir=r"C:\Users\jroe"), sde_owner_text)
 
 
 if __name__ == "__main__":

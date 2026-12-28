@@ -47,7 +47,7 @@ _QUOTED_SDE_PATH_RE = re.compile(
     re.IGNORECASE,
 )
 _SDE_FILENAME_RE = re.compile(
-    r"""(?<![A-Za-z0-9_])[^\s"'<>|*?=(\[{}),;:/\\.][^\s"'<>|*?=(\[{}),;:/\\]*\.sde(?=$|[^A-Za-z0-9_])""",
+    r"""(?<![A-Za-z0-9_])[^\s"'<>|*?=\[\]{},;:/\\]+\.sde(?!\.?\w)""",
     re.IGNORECASE,
 )
 
