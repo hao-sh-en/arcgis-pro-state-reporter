@@ -101,25 +101,33 @@ See [`examples/sample_report.txt`](examples/sample_report.txt) for a full report
 ##### ArcGIS Pro State Report (v0.7.1) #####
 note: contains file paths, field names and data values - review before sharing
 == Project ==
-aprx          C:\Projects\Regional_Transit\Regional_Transit.aprx
-aprx saved    2026-12-18 11:38
-default gdb   <project>\Regional_Transit.gdb
-active view   LayoutView -> Executive_Brief_11x17
-open views    MapView(Regional_Analysis, 1:2,400,000, center=(1563975, 718736)), Layout(Executive_Brief_11x17)*
+aprx          %USERPROFILE%\Documents\ArcGIS\Projects\WA-EV-Charging-Expansion-2030\WA-EV-Charging-Expansion-2030.aprx
+aprx saved    2026-12-18 22:37
+project dir   %USERPROFILE%\Documents\ArcGIS\Projects\WA-EV-Charging-Expansion-2030
+default gdb   <project>\WA-EV-Charging-Expansion-2030.gdb
+active map    Map_Executive_2030
+active view   Layout -> WA_EV_Expansion_2030_11x17
+open views    MapView(Map_Executive_2030, 1:2,250,000, center=(1563975, 718736)), Layout(WA_EV_Expansion_2030_11x17)*
 
-== Map: Regional_Analysis  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
+== Map: Map_Executive_2030  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
   label_engine=Maplex
-  [on ] Candidate_Hubs (feature)
-        src=<project>\Regional_Transit.gdb\Candidate_Hubs | renderer=UniqueValueRenderer fields=Upgrade_Tier classes=4 (styles=[4 ("+4 ports"):square(4v) #D95F02/6.3pt, 5 ("+5 ports"):poly(5v) #D95F02/7.9pt, 6 ("+6 ports"):poly(6v) #D95F02/7.7pt, 7 ("+7 ports"):star/poly(14v) #D95F02/9.9pt], outline=#FFFFFF/0.7pt) | obs_weight=1000
-        stats (n=54, 0 nulls): Upgrade_Tier[sum=266, 4..7]; Daily_Traffic[sum=3,412,000, 29,000..195,000]
-  [on ] Counties_Coverage (feature)
-        src=<project>\Regional_Transit.gdb\Counties_Coverage | renderer=GraduatedColorsRenderer field=Unserved_Pct method=Manual classes=5 breaks=[65, 75, 85, 95, 100] (colors=[#F3F7FB, #DCE7F2, #BACFE3, #8FAFD0, #6489B0], outline=#FFFFFF/0.5pt) | labels=on [Arcade: $feature.County | Segoe UI 7.5pt semibold #1E293B, halo=#FFFFFF@92%/1.4pt | never_remove, outside_ok, callout]
+  [on ] P2_Upgrades_Q3 (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P2_Upgrades_Q3 | renderer=UniqueValueRenderer fields=Upgrade_Ports classes=4 (styles=[4 ("+4 ports (4→8)"):square(4v) #D95F02/6.3pt, 5 ("+5 ports (3→8)"):poly(5v) #E27E02/7.9pt, 6 ("+6 ports (2→8)"):poly(6v) #EB9B03/7.7pt, 7 ("+7 ports (1→8)"):star/poly(14v) #F2B705/9.9pt], outline=#3B2200/0.7pt) | obs_weight=1000
+        stats (n=52): NonTesla_Ports[sum=160, 1..4]; Max_AADT_1p5Mi[sum=4,748,000, 29,000..252,000, nulls=2]; Upgrade_Ports[sum=256, 4..7]
+        cats (n=52, 0 nulls): Station_Name[52 unique]; City[38 unique]; Match_Type[2 vals: Within 1.5 mi=50, Closest Fallback=2]
+  [on ] P3_Counties_L2 (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P3_Counties_L2 | renderer=GraduatedColorsRenderer field=Pct_Uns_MF5R method=ManualInterval classes=5 breaks=[65, 75, 85, 95, 100] (colors=[#F3F7FB, #DCE7F2, #BACFE3, #8FAFD0, #6489B0], outline=#FFFFFF/0.5pt) | labels=on [Arcade: var nm = $feature.County; ... | Segoe UI 7.5pt semibold #1E293B, halo=#FFFFFF@92%/1.4pt | never_remove, outside_ok, callout]
+  [on ] Regional_Parcels_SDE (feature)
+        src=<database>\GISDB.sde.Parcels | sr=WKID 4326 (!=map) | rows=skipped (enterprise database) | renderer=SimpleRenderer [fill=none, outline=#64748B/0.4pt]
+  [on ] P1_Site_Candidates_Joined (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P1_New_Stations_V2 | rows=skipped (joined to enterprise database) | joined=GISDB.sde.Utility_Capacity | renderer=SimpleRenderer [shape=diamond(4v), size=8.6pt, fill=#38C9B5, outline=#0F2F2B/0.85pt]
 
 == Layouts (1) ==
-  Executive_Brief_11x17  (17.0 x 11.0 INCH)
-    frame 'Main_Map_Frame' -> map 'Regional_Analysis'  scale 1:2,400,000  center=(1563975, 718736)  extent=(576752, 81877, 2551198, 1355595)  pos=(0.35, 2.3) size=10.75x7.3 anchor=BL box=[0.35..11.1, 2.3..9.6]
-    picture 'Integrated_Legend'  pos=(11.35, 3) size=5.3x6.75 anchor=BL box=[11.35..16.65, 3..9.75]  1590x2025px (300 dpi)  src=<project>\legend_300dpi.png
-    text 'Title'  pos=(0.35, 9.9) size=10x0.6 anchor=BL box=[0.35..10.35, 9.9..10.5]  font=Segoe UI 18pt bold #0F172A: "Regional Transit Expansion 2030"
+  WA_EV_Expansion_2030_11x17  (17.0 x 11.0 INCH)
+    frame 'Z2_Main_Map_Frame' -> map 'Map_Executive_2030'  scale 1:2,250,000  center=(1563975, 718736)  extent=(556162, 34361, 2571787, 1403111)  pos=(0.35, 2.3) size=10.75x7.3 anchor=BL box=[0.35..11.1, 2.3..9.6]
+    picture 'Z4_Integrated_Budget_Legend'  pos=(11.35, 3.9) size=5.3x6.75 anchor=BL box=[11.35..16.65, 3.9..10.65]  1590x2025px (300 dpi)  src=<project>\exports\legend_executive_2030.png
+    text 'Z1_Title_Text'  pos=(0.57, 10.58) size=10.35x0.36 anchor=TL box=[0.57..10.92, 10.22..10.58]  font=Segoe UI 17.5pt bold #0F172A: "2030 Washington EV Charging Network Expansion: +915 New Public Ports (+10%)"
+    other elements: GRAPHIC_ELEMENT=9 (named: Z1_Header_Accent, Z1_Header_Card, Z3_Accent_P1, Z5_Caveats_Card)
 ```
 
 ---

@@ -1,78 +1,108 @@
 ##### ArcGIS Pro State Report (v0.7.1) #####
 note: contains file paths, field names and data values - review before sharing
 == Environment ==
-report time   2026-12-18 11:40
+report time   2026-12-28 06:19
 ArcGIS Pro    3.7.3 (ArcGISPro)
 license       Advanced
 Python        3.13.13 on Windows
 
 == Project ==
-aprx          C:\Projects\Regional_Transit\Regional_Transit.aprx
-aprx saved    2026-12-18 11:38
-project dir   C:\Projects\Regional_Transit
-default gdb   <project>\Regional_Transit.gdb
-active map    (none)
-active view   LayoutView -> Executive_Brief_11x17
-open views    MapView(Regional_Analysis, 1:2,400,000, center=(1563975, 718736)), Layout(Executive_Brief_11x17)*
+aprx          %USERPROFILE%\Documents\ArcGIS\Projects\WA-EV-Charging-Expansion-2030\WA-EV-Charging-Expansion-2030.aprx
+aprx saved    2026-12-18 22:37
+project dir   %USERPROFILE%\Documents\ArcGIS\Projects\WA-EV-Charging-Expansion-2030
+default gdb   <project>\WA-EV-Charging-Expansion-2030.gdb
+active map    Map_Executive_2030
+active view   Layout -> WA_EV_Expansion_2030_11x17
+open views    MapView(Map_Executive_2030, 1:2,250,000, center=(1563975, 718736)), Layout(WA_EV_Expansion_2030_11x17)*
 
-== Map: Regional_Analysis  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
+== Map: Map_Executive_2030  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
   label_engine=Maplex
-  [on ] Candidate_Hubs (feature)
-        src=<project>\Regional_Transit.gdb\Candidate_Hubs | renderer=UniqueValueRenderer fields=Upgrade_Tier classes=4 (styles=[4 ("+4 ports"):square(4v) #D95F02/6.3pt, 5 ("+5 ports"):poly(5v) #D95F02/7.9pt, 6 ("+6 ports"):poly(6v) #D95F02/7.7pt, 7 ("+7 ports"):star/poly(14v) #D95F02/9.9pt], outline=#FFFFFF/0.7pt) | obs_weight=1000
-        stats (n=54, 0 nulls): Upgrade_Tier[sum=266, 4..7]; Daily_Traffic[sum=3,412,000, 29,000..195,000]
-  [on ] Corridor_Gaps (feature)
-        src=<project>\Regional_Transit.gdb\Corridor_Gaps | renderer=UniqueValueRenderer fields=Route_Class classes=2 (styles=[Interstate:#00897B/2.6pt dash=[6,3]+casing(#FFFFFF@88%/4.2pt), State Route:#00A693/1.8pt+casing(#FFFFFF@88%/3.2pt)]) | obs_weight=700
-        stats (n=12, 0 nulls): Gap_Miles[sum=438.4, 30.2..54.8]
-        cats (n=12, 0 nulls): Route_Class[2 vals: State Route=8, Interstate=4]
-  [on ] Counties_Coverage (feature)
-        src=<project>\Regional_Transit.gdb\Counties_Coverage | renderer=GraduatedColorsRenderer field=Unserved_Pct method=Manual classes=5 breaks=[65, 75, 85, 95, 100] (colors=[#F3F7FB, #DCE7F2, #BACFE3, #8FAFD0, #6489B0], outline=#FFFFFF/0.5pt) | labels=on [Arcade: $feature.County | Segoe UI 7.5pt semibold #1E293B, halo=#FFFFFF@92%/1.4pt | never_remove, outside_ok, callout]
-        stats (n=39, 0 nulls): Unserved_Pct[sum=2,527.2, 49.02..100]; New_Ports[sum=423, 0..158]
+  [on ] P2_Upgrades_Q3 (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P2_Upgrades_Q3 | renderer=UniqueValueRenderer fields=Upgrade_Ports classes=4 (styles=[4 ("+4 ports (4→8)"):square(4v) #D95F02/6.3pt, 5 ("+5 ports (3→8)"):poly(5v) #E27E02/7.9pt, 6 ("+6 ports (2→8)"):poly(6v) #EB9B03/7.7pt, 7 ("+7 ports (1→8)"):star/poly(14v) #F2B705/9.9pt], outline=#3B2200/0.7pt) | obs_weight=1000
+        stats (n=52): NonTesla_Ports[sum=160, 1..4]; Max_AADT_1p5Mi[sum=4,748,000, 29,000..252,000, nulls=2]; Upgrade_Ports[sum=256, 4..7]
+        cats (n=52, 0 nulls): Station_Name[52 unique]; City[38 unique]; Match_Type[2 vals: Within 1.5 mi=50, Closest Fallback=2]
+  [on ] P1_Gaps_30mi_Net (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P1_Gaps_30mi_Net | renderer=UniqueValueRenderer fields=RT_TYPEA classes=2 (styles=[SR ("State Route (2..."):#CC3370/1.8pt+casing(#FFFFFF@88%/3.2pt), US ("U.S. Highway (4..."):#A61C58/2.6pt+casing(#FFFFFF@88%/4.2pt)]) | obs_weight=700
+        stats (n=69, 0 nulls): Gap_Miles[sum=627.46, 0.55..31.48]; New_Sites[sum=24, 0..1]; New_Ports[sum=58, 0..4]
+        cats (n=69): REGION[6 vals: NC=16, SW=15, EA=13, OL=12, NW=7, SC=6]; RT_TYPEA[2 vals: SR=51, US=18]; RelRouteType[2 vals: SP=1, AR=1, blank=67]
+  [on ] P3_Counties_L2 (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P3_Counties_L2 | renderer=GraduatedColorsRenderer field=Pct_Uns_MF5R method=ManualInterval classes=5 breaks=[65, 75, 85, 95, 100] (colors=[#F3F7FB, #DCE7F2, #BACFE3, #8FAFD0, #6489B0], outline=#FFFFFF/0.5pt) | labels=on [Arcade: var nm = $feature.County; / var p = $feature.P3_New_L2_Ports; / if (p > 0) { / return nm + TextFormatting.NewLine + "+" + p + " L2"; / }... | Segoe UI 7.5pt semibold #1E293B, halo=#FFFFFF@92%/1.4pt | never_remove, outside_ok, callout]
+        stats (n=39, 0 nulls): MF5_Renter_Uns[sum=371,538, 0..138,154]; Pct_Uns_MF5R[sum=3,123.8, 0..100]; P3_New_L2_Ports[sum=601, 0..223]
         cats (n=39, 0 nulls): County[39 unique]
+  [on ] WA_State_Shadow (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\WA_State_Shadow | renderer=SimpleRenderer [fill=#64748B@24%, 3-layer fill, outline=none]
+  [on ] Regional_Parcels_SDE (feature)
+        src=<database>\GISDB.sde.Parcels | sr=WKID 4326 (!=map) | rows=skipped (enterprise database) | renderer=SimpleRenderer [fill=none, outline=#64748B/0.4pt]
+  [on ] P1_Site_Candidates_Joined (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P1_New_Stations_V2 | rows=skipped (joined to enterprise database) | joined=GISDB.sde.Utility_Capacity | renderer=SimpleRenderer [shape=diamond(4v), size=8.6pt, fill=#38C9B5, outline=#0F2F2B/0.85pt]
+  [on ] WSDOT_Live_Corridors (feature)
+        src=https://data.wsdot.wa.gov/arcgis/rest/services/Corridors/FeatureServer/0?token=<hidden> | renderer=SimpleRenderer [stroke=#0284C7/1.2pt]
+        fields: RouteID:String, Corridor_Name:String, Status:String
   [on ] World Light Gray Canvas Base (basemap)
-        src=https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Light_Gray_Base/MapServer | transparency=45%
-  [on ] Closest Facility (na)
-        solver=ClosestFacility | nd=<project>\Regional_Transit.gdb\Road_Network\Roads_ND | sublayers: Facilities=54, Incidents=80, Routes=80, [off]Point Barriers=0
+        src=https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer | transparency=45.0%
+  [on ] P1_Minimize_Facilities (na)
+        solver=LocationAllocation | nd=<project>\WA-EV-Charging-Expansion-2030.gdb\P1_Network_FD\PNW_Highway_ND | sublayers: Facilities=52, Demand Points=69, Lines=24, [off]Point Barriers=0
+  [tbl] Utility_Capacity
+        src=<database>\GISDB.sde.Utility_Capacity | rows=skipped (enterprise database)
+        fields: Substation_ID:String, Available_MW:Double, Utility_Name:String
 
-== Map: Backup_Draft  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
+== Map: Map_Method_P2_CongestionAADT  (sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet, WKID 2927) ==
   label_engine=Maplex | stats=skipped (inactive map)
-  [on ] Counties_Coverage (feature)
-        src=<project>\Regional_Transit.gdb\Counties_Coverage | n=39 | renderer=SimpleRenderer [fill=none, outline=#000000/0.4pt]
+  [on ] P2_Clusters_Ineligible (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P2_DCFC_Clusters_BestEstimatedAADT | query=P2_Eligible = 0 | shown=152/204 | renderer=SimpleRenderer [shape=circle, size=3.8pt, fill=#E2E8F0@85%, outline=#475569/0.65pt]
+  [on ] P2_AADT_Sensor_Links (feature)
+        src=<project>\WA-EV-Charging-Expansion-2030.gdb\P2_AADT_Sensor_Links | n=204 | renderer=UniqueValueRenderer fields=Match_Type classes=2 (styles=[Closest Fallback:#9333EA/1.4pt dash=[4,2.5], Within 1.5 mi:#0284C7/1.1pt])
+  [on ] Scratch_Cluster_Check (feature) [MEMORY!]
+        src=memory\Scratch_Cluster_Check | selected=3/24 | renderer=SimpleRenderer [shape=circle, size=5pt, fill=#EF4444, outline=#FFFFFF/0.5pt]
+  [off] Archived_Corridors (feature) [BROKEN!]
+        src=<project>\archive\old_routes.shp
 
 == Layouts (1) ==
-  Executive_Brief_11x17  (17.0 x 11.0 INCH)
-    frame 'Main_Map_Frame' -> map 'Regional_Analysis'  scale 1:2,400,000  center=(1563975, 718736)  extent=(576752, 81877, 2551198, 1355595)  pos=(0.35, 2.3) size=10.75x7.3 anchor=BL box=[0.35..11.1, 2.3..9.6]
-    picture 'Integrated_Legend'  pos=(11.35, 3) size=5.3x6.75 anchor=BL box=[11.35..16.65, 3..9.75]  1590x2025px (300 dpi)  src=<project>\legend_300dpi.png
-    text 'Title'  pos=(0.35, 9.9) size=10x0.6 anchor=BL box=[0.35..10.35, 9.9..10.5]  font=Segoe UI 18pt bold #0F172A: "Regional Transit Expansion 2030"
-    other elements: GRAPHIC_ELEMENT=3 (named: Header_Accent_Bar)
+  WA_EV_Expansion_2030_11x17  (17.0 x 11.0 INCH)
+    frame 'Z2_Main_Map_Frame' -> map 'Map_Executive_2030'  scale 1:2,250,000  center=(1563975, 718736)  extent=(556162, 34361, 2571787, 1403111)  pos=(0.35, 2.3) size=10.75x7.3 anchor=BL box=[0.35..11.1, 2.3..9.6]
+    picture 'Z4_Integrated_Budget_Legend'  pos=(11.35, 3.9) size=5.3x6.75 anchor=BL box=[11.35..16.65, 3.9..10.65]  1590x2025px (300 dpi)  src=<project>\exports\legend_executive_2030.png
+    text 'Z1_Title_Text'  pos=(0.57, 10.58) size=10.35x0.36 anchor=TL box=[0.57..10.92, 10.22..10.58]  font=Segoe UI 17.5pt bold #0F172A: "2030 Washington EV Charging Network Expansion: +915 New Public Ports (+10%)"
+    text 'Z1_Subtitle_Text'  pos=(0.57, 10.18) size=10.35x0.3 anchor=TL box=[0.57..10.92, 9.88..10.18]  font=Segoe UI 10.5pt #475569: "WSDOT Capital-Allocation Briefing for the WA Governor (2026 Baseline) · Corridor Coverage, Highway Congestion Relief & Multifamily Level 2 Access"
+    text 'Z5_Caveats_Body'  pos=(11.49, 3.38) size=5.02x2.98 anchor=TL box=[11.49..16.51, 0.4..3.38]  font=Segoe UI 9pt #334155: "• Road-Network Siting &amp; Code: P1 uses Network Analyst 30-mi SA and Minimize-Facilities siting (15-mi ring archived); interchanges need utility screening."
+    other elements: GRAPHIC_ELEMENT=9 (named: Z1_Header_Accent, Z1_Header_Card, Z3_Accent_P1, Z5_Caveats_Card)
 
 == Geodatabases (1) ==
-<project>\Regional_Transit.gdb
-  Road_Network/  [FeatureDataset]  sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
-  Candidate_Hubs  [FeatureClass Point]  rows=54
+<project>\WA-EV-Charging-Expansion-2030.gdb
+  P1_Network_FD/  [FeatureDataset]  sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
+  P1_Gaps_30mi_Net  [FeatureClass Polyline]  rows=69
       sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
-      extent: X 576751.63 .. 2551197.68  Y 81877.32 .. 1355594.75
-      fields: Upgrade_Tier:Integer, Daily_Traffic:Double
-  Corridor_Gaps  [FeatureClass Polyline]  rows=12
+      extent: X 653910.1 .. 2478908.98  Y 190403.81 .. 1329697.57
+      fields: REGION:String, RT_TYPEA:String, StateRouteNumber:String, Gap_Miles:Double, New_Sites:Integer, New_Ports:Integer
+  P2_DCFC_Clusters_BestEstimatedAADT  [FeatureClass Point]  rows=204
       sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
-      extent: X 576751.63 .. 2551197.68  Y 81877.32 .. 1355594.75
-      fields: Route_Class:String, Gap_Miles:Double
-  Counties_Coverage  [FeatureClass Polygon]  rows=39
+      extent: X 688417.13 .. 2509721.66  Y 95556.75 .. 1268092.68
+      fields: Cluster_ID:Integer, NonTesla_Ports:Integer, Station_Name:String, City:String, Max_AADT_1p5Mi:Integer, Best_Est_AADT:Integer, P2_Eligible:SmallInteger, Upgrade_Ports:Integer, Match_Type:String
+  P2_Upgrades_Q3  [FeatureClass Point]  rows=52
       sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
-      extent: X 576751.63 .. 2551197.68  Y 81877.32 .. 1355594.75
-      fields: County:String, Unserved_Pct:Double, New_Ports:Integer
-  Road_Network\Roads_ND  [NetworkDataset]  built=yes  elevation=NO_ELEVATION  travel_modes=[Driving Time]
+      extent: X 931024.87 .. 2432152.02  Y 95556.75 .. 1239633.57
+      fields: (same as P2_DCFC_Clusters_BestEstimatedAADT, 9 fields)
+  P3_Counties_L2  [FeatureClass Polygon]  rows=39
       sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
-      edges=Roads_Edges | junctions=Roads_ND_Junctions | costs=[Miles (Double), Minutes (Double)]
-  Scenario_Summary  [Table]  rows=2
-      fields: Scenario:String, New_Ports:Integer, Cost_M:Double
-      preview (2 rows):
-        Scenario | New_Ports | Cost_M
-        P2_Base  | 120       | 45.2
-        P3_Exp   | 210       | 78.5
+      extent: X 576761.0 .. 2551198.0  Y 81877.0 .. 1355595.0
+      fields: County:String, MF5_Renter_Tot:Integer, MF5_Renter_Uns:Integer, Pct_Uns_MF5R:Double, P3_New_L2_Ports:Integer
+  V2_Data_Provenance  [Table]  rows=4
+      fields: Source_Key:String, Display_Name:String, Actual_Year:Integer, Record_Count:Integer, Contact_Email:String
+      preview (4 rows):
+        Source_Key | Display_Name    | Actual_Year | Record_Count | Contact_Email
+        afdc       | DOE AFDC        | 2026        | 7,597        | <hidden>
+        wsdot_sr   | WSDOT SR 1:500K | 2025        | 981          | <hidden>
+        wsdot_aadt | WSDOT AADT      | 2025        | 3,886        | <hidden>
+        acs_b25032 | ACS 5-Yr B25032 | 2022        | 1,772        | <hidden>
+  P1_Network_FD\PNW_Highway_ND  [NetworkDataset]  built=yes  elevation=NO_ELEVATION  travel_modes=[Driving Distance]
+      sr: NAD_1983_HARN_StatePlane_Washington_South_FIPS_4602_Feet (WKID 2927)
+      edges=PNW_Roads | junctions=PNW_Highway_ND_Junctions | costs=[Length (Double)]
 
 == Files in <project> ==
-  Regional_Transit.gdb/
-  legend_300dpi.png  184 KB  2026-12-13 18:37
-  Regional_Transit.aprx  42 KB  2026-12-13 18:38
+  data/
+  exports/
+  WA-EV-Charging-Expansion-2030.gdb/
+  <database>.sde  2 KB  2026-12-18 09:10
+  run_pipeline.py  18 KB  2026-12-16 12:01
+  WA-EV-Charging-Expansion-2030.aprx  1.4 MB  2026-12-18 22:37
 
 ##### end of report #####
