@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-28
+
+### Added
+- **Enterprise geodatabase source classification:** Added `_source_kind(src, conn)` in `modules/helpers.py` to classify layer and table sources as `"web"`, `"database"`, `"local"`, or `"unknown"` (recursively inspecting nested `connectionProperties` for joins, `.sde` path segments, and `SERVER=`/`INSTANCE=` connection strings). Only `"local"` sources (Windows drive paths, UNC paths, POSIX paths, and `memory\`/`in_memory\`) are counted or scanned.
+- **Sensitive field redaction:** Added `HIDE_SENSITIVE_FIELDS = True`, `SENSITIVE_FIELD_SUBSTRINGS`, `SENSITIVE_FIELD_NAMES`, and `_is_sensitive_field()` (normalizing both field names and configured values case-/punctuation-insensitively) to suppress PII/contact/credential field values across `stats`, `cats`, and small-table previews (printing `<hidden>` while excluding hidden columns from `SearchCursor`, and skipping previews entirely if all columns are sensitive).
+- **Output text scrubbing:** Added `_scrub_text()` before report write to replace the user's home folder with `%USERPROFILE%` (matching full path segments case-insensitively with either slash), redact any URL query parameter whose name ends in `token`, `key`, `sig`, `signature`, `secret`, or `password`, redact database connection string secrets when two or more `KEY=value` pairs are joined by `,` or `;` with no spaces (plus quoted or unquoted `PASSWORD`/`ENCRYPTED_PASSWORD` anywhere), and replace `.sde` filenames with `<database>.sde` across `default gdb`, project file listings, and error notes.
+- **Share-review notices:** Added `note: contains file paths, field names and data values - review before sharing` beneath the report header and `(review before sharing)` at the end of the final `Done` progress line.
+
+### Fixed
+- Prevented `GetCount` and `SearchCursor` from running on enterprise geodatabase layers, standalone tables, Network Analyst `"database"`/`"web"` sublayers, and local layers/tables joined to enterprise tables; formatted enterprise sources safely as `src=<database>\<dataset>` with `rows=skipped (enterprise database)` (and preserved local `src=` paths with `rows=skipped (joined to enterprise database)` for local layers/tables joined to enterprise tables) without leaking server, instance, user, password, or `.sde` filenames.
+- Prevented `_stats_lines` from opening an unbounded `SearchCursor` when `GetCount` fails (`full_bound is None`), printing `stats: (skipped, row count unavailable)` instead.
+
 ## [0.7.0] - 2026-12-18
 
 ### Added

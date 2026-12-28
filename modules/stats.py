@@ -9,6 +9,8 @@ class StatsMixin:
     """Computes compact numeric and text cardinality summaries for local layers/tables."""
 
     def _is_skipped_numeric_field(self, base_low):
+        if self._is_sensitive_field(base_low):
+            return True
         if base_low in self._cfg("_SKIP_STAT_FIELD_NAMES"):
             return True
         prefixes = (
@@ -26,6 +28,8 @@ class StatsMixin:
         return any(base_low.endswith(str(suf).lower()) for suf in suffixes)
 
     def _is_skipped_text_field(self, base_low):
+        if self._is_sensitive_field(base_low):
+            return True
         if base_low in self._cfg("_SKIP_TEXT_STAT_FIELD_NAMES"):
             return True
         suffixes = (
@@ -203,7 +207,9 @@ class StatsMixin:
         max_rows = self._cfg("MAX_STATS_ROWS")
         lines = []
 
-        if full_bound is not None and full_bound > max_rows:
+        if full_bound is None:
+            lines.append("        stats: (skipped, row count unavailable)")
+        elif full_bound > max_rows:
             lines.append(
                 f"        stats: (skipped, {self._fmt_num(full_bound)} rows > {self._fmt_num(max_rows)})"
             )
@@ -250,9 +256,10 @@ class StatsMixin:
         min_sel = self._cfg("MIN_SELECTION_STATS_ROWS")
         if (
             min_sel is not None
+            and full_bound is not None
             and sel_n >= min_sel
             and sel_n <= max_rows
-            and (full_bound is None or sel_n < full_bound)
+            and sel_n < full_bound
             and not has_joins
         ):
             try:

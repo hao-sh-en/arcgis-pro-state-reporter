@@ -3,8 +3,53 @@
 
 import datetime as dt
 import math
+import ntpath
 import os
+import posixpath
 import re
+
+_SDE_CONN_STR_RE = re.compile(
+    r"(?:^|[;,\s])(?:SERVER|INSTANCE|DB_CONNECTION_PROPERTIES)\s*=",
+    re.IGNORECASE,
+)
+_DATASET_KEY_RE = re.compile(
+    r"(?:^|[;,])\s*(?:Dataset|FeatureClass|Table)\s*=\s*([^;,\r\n]+)",
+    re.IGNORECASE,
+)
+_URL_TOKEN_RE = re.compile(
+    r"(?<=[?&])([^&#=?\s]*(?:token|key|sig|signature|secret|password))=([^&#]*)",
+    re.IGNORECASE,
+)
+_HTTP_URL_RE = re.compile(r"https?://[^\s\"'<>)\]|]+", re.IGNORECASE)
+_CONN_SECRET_KEYS = frozenset({
+    "server",
+    "instance",
+    "user",
+    "password",
+    "encrypted_password",
+    "db_connection_properties",
+})
+_CONN_VAL_PAT = r'(?:"[^"\r\n]*"|\'[^\'\r\n]*\'|\{[^}\r\n]*\}|[^;,\s"\'|\]=]*=*)'
+_CONN_PAIR_RE = re.compile(rf"([A-Za-z_][A-Za-z0-9_]*)=({_CONN_VAL_PAT})")
+_CONN_BLOCK_RE = re.compile(
+    rf"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*={_CONN_VAL_PAT}"
+    rf"(?:[;,][A-Za-z_][A-Za-z0-9_]*={_CONN_VAL_PAT})+"
+)
+_PASSWORD_SECRET_RE = re.compile(
+    r"(?<![A-Za-z0-9_])"
+    r"(PASSWORD|ENCRYPTED_PASSWORD)"
+    r"(\s*=\s*)"
+    r'(?:"[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s;,\r\n"\'|\]]*)',
+    re.IGNORECASE,
+)
+_QUOTED_SDE_PATH_RE = re.compile(
+    r"""(?<=["'])((?:[A-Za-z]:[\\/]|\\\\|/|%USERPROFILE%[\\/]|<project>[\\/])[^"'<>|\r\n]*?[\\/])([^\\/"'<>|*?:\r\n]+\.sde)(?=[\\/]|["'])""",
+    re.IGNORECASE,
+)
+_SDE_FILENAME_RE = re.compile(
+    r"""(?<![A-Za-z0-9_])[^\s"'<>|*?=\[\]{},;:/\\]+\.sde(?!\.?\w)""",
+    re.IGNORECASE,
+)
 
 
 class HelpersMixin:
@@ -31,7 +76,8 @@ class HelpersMixin:
         self.lines.append(text)
 
     def note(self, where, exc):
-        self.notes.append(f"{where}: {type(exc).__name__}: {exc}")
+        msg = f"{where}: {type(exc).__name__}: {exc}"
+        self.notes.append(self._scrub_sde_filenames(msg))
 
     @staticmethod
     def _try(obj, attr, default=None):
@@ -53,6 +99,136 @@ class HelpersMixin:
             return False
         s = str(path).strip().lower().replace("/", "\\")
         return s in ("memory", "in_memory") or s.startswith(("memory\\", "in_memory\\"))
+
+    @classmethod
+    def _iter_conn_nodes(cls, node):
+        """Yield a connectionProperties dict and any nested source/destination dicts."""
+        if not isinstance(node, dict):
+            return
+        yield node
+        for key in ("source", "destination"):
+            child = node.get(key)
+            if isinstance(child, dict):
+                yield from cls._iter_conn_nodes(child)
+
+    @staticmethod
+    def _is_sde_source_str(path):
+        if not path:
+            return False
+        s = str(path).strip()
+        if not s:
+            return False
+        if _SDE_CONN_STR_RE.search(s):
+            return True
+        parts = re.split(r"[\\/]+", s)
+        return any(part.lower().endswith(".sde") for part in parts if part)
+
+    @staticmethod
+    def _node_is_sde(node):
+        if not isinstance(node, dict):
+            return False
+        wf = node.get("workspace_factory")
+        if wf is not None and str(wf).strip().lower() == "sde":
+            return True
+        ci = node.get("connection_info")
+        if isinstance(ci, dict):
+            ci_keys = {str(k).strip().lower() for k in ci.keys()}
+            if "server" in ci_keys or "instance" in ci_keys:
+                return True
+        return False
+
+    @classmethod
+    def _iter_conn_leaves(cls, node):
+        """Yield leaf connectionProperties dicts (those without nested source/destination)."""
+        if not isinstance(node, dict):
+            return
+        children = [node[k] for k in ("source", "destination") if isinstance(node.get(k), dict)]
+        if not children:
+            yield node
+        else:
+            for child in children:
+                yield from cls._iter_conn_leaves(child)
+
+    @classmethod
+    def _source_kind(cls, src, conn=None):
+        """Classify a layer/table source as 'web', 'database', 'local', or 'unknown'.
+
+        Only 'local' sources may be counted (GetCount) or scanned (SearchCursor).
+        """
+        if cls._is_remote(src):
+            return "web"
+
+        saw_database = False
+        saw_web = False
+        for node in cls._iter_conn_nodes(conn):
+            if cls._node_is_sde(node):
+                saw_database = True
+            ci = node.get("connection_info")
+            if isinstance(ci, dict):
+                ci_keys = {str(k).strip().lower() for k in ci.keys()}
+                if "url" in ci_keys:
+                    saw_web = True
+        if saw_database:
+            return "database"
+        if saw_web:
+            return "web"
+
+        if cls._is_sde_source_str(src):
+            return "database"
+
+        if cls._is_memory_source(src):
+            return "local"
+
+        if src:
+            s = str(src).strip()
+            if s and (ntpath.isabs(s) or posixpath.isabs(s) or os.path.isabs(s)):
+                return "local"
+
+        return "unknown"
+
+    @classmethod
+    def _is_local_joined_to_database(cls, src, conn=None):
+        """Return True when a local layer/table is joined to an enterprise database table."""
+        if cls._source_kind(src, conn=None) != "local":
+            return False
+        if not (isinstance(conn, dict) and "source" in conn and "destination" in conn):
+            return False
+        if cls._source_kind(src, conn=conn) != "database":
+            return False
+        return any(not cls._node_is_sde(leaf) for leaf in cls._iter_conn_leaves(conn))
+
+    @classmethod
+    def _format_database_source(cls, src, conn=None):
+        """Format an enterprise database source as '<database>\\<dataset>' without leaking secrets."""
+        s = str(src or "").strip()
+        if s:
+            # 1. Path containing a .sde component: keep everything after the .sde segment
+            parts = [p for p in re.split(r"[\\/]+", s) if p]
+            for idx, part in enumerate(parts):
+                if part.lower().endswith(".sde"):
+                    tail = "\\".join(parts[idx + 1 :])
+                    return f"<database>\\{tail}" if tail else "<database>"
+
+            # 2. Connection string with Dataset=...
+            m_ds = _DATASET_KEY_RE.search(s)
+            if m_ds:
+                ds_name = m_ds.group(1).strip()
+                if ds_name:
+                    return f"<database>\\{ds_name}"
+
+        # 3. Check connectionProperties for a dataset name
+        for node in cls._iter_conn_nodes(conn):
+            ds = node.get("dataset")
+            if ds and not cls._is_sde_source_str(ds):
+                return f"<database>\\{str(ds).strip()}"
+
+        # 4. Neutral path fallback (e.g., workspace_factory='SDE' with a non-.sde path)
+        if s and not _SDE_CONN_STR_RE.search(s):
+            parts = [p for p in re.split(r"[\\/]+", s) if p]
+            if parts:
+                return f"<database>\\{parts[-1]}"
+
+        return "<database>"
 
     @staticmethod
     def _item_get(item, *keys, default=None):
@@ -104,6 +280,95 @@ class HelpersMixin:
                 ".vtpk",
             )
         )
+
+    @staticmethod
+    def _norm_field_token(value):
+        return re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+
+    @classmethod
+    def _is_sensitive_field(cls, name):
+        """Return True when a field name looks like PII/contact/credential data."""
+        if not cls._cfg("HIDE_SENSITIVE_FIELDS"):
+            return False
+        base = str(name or "").rsplit(".", 1)[-1]
+        norm = cls._norm_field_token(base)
+        if not norm:
+            return False
+        names = {
+            tok
+            for x in cls._cfg("SENSITIVE_FIELD_NAMES")
+            for tok in (cls._norm_field_token(x),)
+            if tok
+        }
+        if norm in names:
+            return True
+        subs = tuple(
+            tok
+            for x in cls._cfg("SENSITIVE_FIELD_SUBSTRINGS")
+            for tok in (cls._norm_field_token(x),)
+            if tok
+        )
+        return any(sub in norm for sub in subs)
+
+    @staticmethod
+    def _scrub_sde_filenames(text):
+        """Replace .sde connection filenames with '<database>.sde'."""
+        if not text:
+            return text
+        out = _QUOTED_SDE_PATH_RE.sub(r"\1<database>.sde", str(text))
+        return _SDE_FILENAME_RE.sub("<database>.sde", out)
+
+    @classmethod
+    def _scrub_text(cls, text, home_dir=None):
+        """Scrub home directory paths, URL secret query params, DB connection secrets, and .sde filenames."""
+        if not text:
+            return text
+        out = str(text)
+
+        # 1. Replace user's home folder with %USERPROFILE% (case-insensitive, either slash, full segment)
+        home = home_dir if home_dir is not None else os.path.expanduser("~")
+        if home and home != "~":
+            home_clean = str(home).rstrip("/\\")
+            if home_clean:
+                parts = [p for p in re.split(r"[\\/]+", home_clean) if p]
+                if parts:
+                    if home_clean.startswith(("\\\\", "//")):
+                        leading = r"[\\/]{2}"
+                    elif home_clean.startswith(("/", "\\")):
+                        leading = r"[\\/]"
+                    else:
+                        leading = ""
+                    pat_body = leading + r"[\\/]+".join(re.escape(p) for p in parts)
+                    home_re = re.compile(
+                        r"(?<![A-Za-z0-9_.-])" + pat_body + r"(?=$|[\\/\s\"'`,;)\]>}])",
+                        re.IGNORECASE,
+                    )
+                    out = home_re.sub(lambda _m: "%USERPROFILE%", out)
+
+        # 2. Replace sensitive URL query parameter values with <hidden>
+        def _scrub_url(match):
+            return _URL_TOKEN_RE.sub(r"\1=<hidden>", match.group(0))
+
+        out = _HTTP_URL_RE.sub(_scrub_url, out)
+
+        # 3. Replace DB connection-string secrets (only when 2+ KEY=value pairs are joined by , or ; with no spaces)
+        def _scrub_conn_block(match):
+            def _scrub_pair(pair_match):
+                key = pair_match.group(1)
+                if key.lower() in _CONN_SECRET_KEYS:
+                    return f"{key}=<hidden>"
+                return pair_match.group(0)
+
+            return _CONN_PAIR_RE.sub(_scrub_pair, match.group(0))
+
+        out = _CONN_BLOCK_RE.sub(_scrub_conn_block, out)
+
+        # 4. Always redact PASSWORD / ENCRYPTED_PASSWORD values, quoted or unquoted
+        out = _PASSWORD_SECRET_RE.sub(r"\1\2<hidden>", out)
+
+        # 5. Redact .sde connection filenames
+        out = cls._scrub_sde_filenames(out)
+        return out
 
     @classmethod
     def _is_ignored_project_entry(cls, name):

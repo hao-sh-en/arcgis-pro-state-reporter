@@ -24,7 +24,7 @@ import re
 import sys
 import time
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 _ARCPY_IMPORT_ERROR = None
 try:
@@ -144,6 +144,12 @@ SKIP_TEXT_STAT_FIELD_SUFFIXES = (   # Universal free-text/contact suffixes to sk
     "_address",
     "_directions",
 )
+HIDE_SENSITIVE_FIELDS = True        # Hide PII/credential-like field values in stats, cats & table previews
+SENSITIVE_FIELD_SUBSTRINGS = (
+    "phone", "email", "addr", "ownername", "firstname",
+    "lastname", "fullname", "contactname", "password",
+)
+SENSITIVE_FIELD_NAMES = ("owner", "contact", "fax", "ssn", "dob", "birthdate", "dateofbirth")
 
 _ARC_FMT_TAG_RE = re.compile(
     r"</?(?:FNT|CLR|BOL|ITA|UND|ACP|SCP|SUB|SUP|LIN|CHR|WRD|PART)\b[^>]*>",
@@ -274,6 +280,7 @@ class ArcGISProStateReporter(
         report_path = os.path.join(self.project_dir, report_filename)
 
         self.out(f"##### ArcGIS Pro State Report (v{version}) #####")
+        self.out("note: contains file paths, field names and data values - review before sharing")
 
         ver_str, lic_str = self.report_environment()
         self._progress(f"  1/5 Environment: ArcGIS Pro {ver_str} ({lic_str})")
@@ -300,7 +307,7 @@ class ArcGISProStateReporter(
                 self.out("  " + n)
 
         self.out("##### end of report #####")
-        text = "\n".join(self.lines) + "\n"
+        text = self._scrub_text("\n".join(self.lines) + "\n")
 
         try:
             with open(report_path, "w", encoding="utf-8") as f:
@@ -308,7 +315,8 @@ class ArcGISProStateReporter(
             elapsed = time.perf_counter() - t0
             size_str = self._fmt_size(len(text.encode("utf-8")))
             self._progress(
-                f"[ArcGIS Pro State Reporter v{version}] Done ({elapsed:.2f}s, {size_str}) -> {report_path}"
+                f"[ArcGIS Pro State Reporter v{version}] Done ({elapsed:.2f}s, {size_str}) "
+                f"-> {report_path} (review before sharing)"
             )
             if self.notes:
                 self._progress(

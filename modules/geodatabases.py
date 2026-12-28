@@ -14,7 +14,7 @@ class GeodatabasesMixin:
         gdbs = []
 
         def add_gdb(path):
-            if not path or not os.path.isdir(path):
+            if not path or self._is_sde_source_str(path) or not os.path.isdir(path):
                 return
             key = os.path.normcase(os.path.normpath(path))
             if key not in seen:
@@ -409,17 +409,26 @@ class GeodatabasesMixin:
             fields = fields[:max_cols]
 
         col_names = [f.name for f in fields]
+        sensitive_mask = [self._is_sensitive_field(c) for c in col_names]
+        visible_cols = [c for c, is_s in zip(col_names, sensitive_mask) if not is_s]
+        if not visible_cols:
+            return
+
         max_cell_len = self._cfg("MAX_TABLE_PREVIEW_CELL_LEN")
         rows = []
         try:
-            with self._arcpy().da.SearchCursor(path, col_names) as cur:
+            with self._arcpy().da.SearchCursor(path, visible_cols) as cur:
                 for row in cur:
-                    rows.append(
-                        [
-                            self._format_preview_cell(v, max_cell_len, col_name=col_names[i])
-                            for i, v in enumerate(row)
-                        ]
-                    )
+                    vis_iter = iter(row)
+                    formatted = []
+                    for col_name, is_s in zip(col_names, sensitive_mask):
+                        if is_s:
+                            formatted.append("<hidden>")
+                        else:
+                            formatted.append(
+                                self._format_preview_cell(next(vis_iter), max_cell_len, col_name=col_name)
+                            )
+                    rows.append(formatted)
                     if len(rows) >= max_rows:
                         break
         except Exception as exc:
